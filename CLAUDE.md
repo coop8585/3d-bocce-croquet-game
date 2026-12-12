@@ -20,11 +20,14 @@
 
 ## Build and test
 - `npm run check` runs lint, typecheck, the Node tests and the esbuild build into `dist`. It must pass before any deploy.
-- Local preview with online rooms working: the `sportifacts-netlify-dev` entry in `C:\dev\.claude\launch.json` (port 8888).
-- To test two phones on one computer, open `http://127.0.0.1:8888` in a second tab. Both tabs share saved settings, so give each player a different name.
+- Local preview with online rooms working: `npm run dev` (`scripts/dev-server.mjs`, port 8888: the real room function with rooms kept in memory, this computer only), or the `sportifacts-netlify-dev` entry in `C:\dev\.claude\launch.json`.
+- To test two phones on one computer, open `http://127.0.0.1:8888` in one tab and `http://localhost:8888` in another: each address keeps its own saved seat. Use a private window for a third phone.
+- Stop the dev server when a test is done. A copy left running keeps the room function it started with, and the next test talks to it.
 - The preview pane runs animation at about 2 fps. Scripted tests fast-forward instead:
   - `window.__game.tick(seconds)`
   - `window.__game.throw(power, aim, loft)` for bocce, `window.__game.stroke(power, aim)` for croquet
+  - croquet also has `choose('foot' | 'roll' | 'mallet' | 'lie')` after a hit, `place(sideDegrees)` for the mallet-head step, `put(id, x, z)` to set a ball down, and `bots` (the seats a bot plays)
+  - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page
   - `window.__stage` exposes the renderer, for draw-call counts.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
 
@@ -36,13 +39,29 @@
   - Loft builds while the finger holds the power steady after setting it.
   - A ball that clears the boards is out of play.
 - **Croquet:**
-  - Nine wickets on a graded lawn, Blue, Red, Black and Yellow, up to 4 players.
+  - Nine wickets on a graded lawn. Eight colours in turn order: Blue, Red, Black, Yellow, Green, Orange, Purple, Pink.
+  - Two games. **Teams** (the default): 4, 6 or 8 balls, and a bot plays every seat a person does not take. **Race**: 2 to 4 players, first to finish.
   - Aim and power are separate steps.
-  - Rules: a wicket or the turning stake gives a bonus stroke; a roquet gives a croquet stroke plus a continuation stroke; you can't roquet the same ball twice until you run your next wicket.
+  - A wicket or the far stake gives one more shot (two wickets in one shot give two).
+  - Hitting another ball gives a choice of four:
+    - `Send, foot on`: the other ball is sent, the striker's ball stays. That is the shot.
+    - `Send, no foot`: both balls roll. That is the shot.
+    - `Mallet head away`: set the ball a mallet head from the one it hit, on any side, then one shot.
+    - `Play it here`: one shot from where the ball stopped.
+  - Each other ball earns that once in a turn. Running a wicket does not give another go at a ball already hit.
+  - Teams: everyone plays alone as far as the far stake. The order the balls hit it sets the partners: first with last, second with second to last. A ball that hits the home stake after all 14 wickets is out, whoever knocked it there. The first pair with both balls out wins. A player may hold off a stake on purpose.
+  - A ball that leaves the lawn comes back a mallet head inside the boundary.
+  - On screen it is always "shot", "far stake" and "home stake".
+  - Bots: `sims/croquet/bot.js` picks the shot (`botMove`); `AIM_ERR` and `POWER_ERR` at the top of that file set how good they are.
 
 ## Online play
 - A room has a 5-character code and an invite link (`?join=CODE`) and lasts 24 hours. It lives in `netlify/functions/room.mjs` with storage in Netlify Blobs; the browser side is `lib/net.js`.
 - Each move travels as aim, power and loft plus a snapshot of the result. The other phones replay it, then take that snapshot as the truth. Keep the physics deterministic, and add any new move field to the checks in `room.mjs`.
+- A croquet stroke that sends another ball also carries `k` (`foot` or `roll`) and `o` (the ball sent). The room checks both.
+- Croquet rooms carry `mode` (`teams` or `race`), `v` (the rules version, `CROQUET_VERSION` in `sims/common/version.js`) and `bots` (the seats a bot plays). Raise the version whenever the croquet match state changes shape: a phone on another version is told to reload (`old-app`), and a room from an older version is not carried on (`old-room`).
+- One phone plays every bot, the driver: the lowest seat that still holds a person. A bot's stroke keeps the bot's seat as `by`; the room refuses one from any other phone (`not-driver`).
+- Leaving a started croquet match sends `left`: the seat joins `bots`, and the phone keeps its seat marked as left. `Rejoin your match` on the home screen walks back in and sends `back`, which takes the seat off `bots`. `left` and `back` are never refused as out of date. In bocce a player leaving still ends the match.
+- A phone takes back a shot of its own, unsent, if the room's shots arrived while it was rolling. A move refused as out of date is sent again only when nothing but `left` or `back` came in between.
 - `room.mjs` must import `webcrypto` from `node:crypto`, and CI must use netlify-cli@26, the same version as the laptop.
 
 ## Players and art
@@ -67,3 +86,6 @@
 - Hold-to-loft under a real finger.
 - Four-phone 2 v 2 on the live server.
 - The link-preview card in Messages.
+- Croquet: the feel of the two sends and of the mallet-head placing step under a real finger.
+- Croquet: an eight-phone Teams game on the live server.
+- Croquet: leaving and coming back on real phones.
