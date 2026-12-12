@@ -3,7 +3,7 @@
 // (kept small so the 3D view fills the phone), the drawer for everything secondary, and the finger gestures.
 import { Stage } from './lib/stage.js';
 import { LOOKS, LOOK_ORDER } from './lib/figure.js';
-import { api, RoomSession, saveSeat, loadSeat, clearSeat, inviteLink } from './lib/net.js';
+import { api, RoomSession, Outbox, saveSeat, loadSeat, clearSeat, inviteLink } from './lib/net.js';
 import { createBocce, TEAMS } from './sims/bocce/game.js';
 import { createCroquet } from './sims/croquet/game.js';
 import { COLORS } from './sims/croquet/course.js';
@@ -203,6 +203,9 @@ function enterRoom({ code, seat, token, room, left }) {
       const croquet = !!online && !!online.room && online.room.game === 'croquet', seatEvent = e => e.t === 'left' || e.t === 'back';
       let moves = croquet ? events : events.filter(e => e.t !== 'left');
       if (online) online.heard += moves.filter(e => !seatEvent(e)).length;
+      // The room says this phone's player has walked out, and here they are, in the match (they left and came straight back, and the
+      // word that they left was slow to arrive): say they are back, or a bot keeps their ball.
+      if (croquet && events.filter(e => seatEvent(e) && e.seat === online.seat).map(e => e.t).pop() === 'left') comeBack();
       // the room names players by seat; in a match with a gap in its seats the game counts them in order instead
       if (online && online.place) { const at = online.place; moves = moves.map(e => (seatEvent(e) ? { ...e, seat: at[e.seat] } : Number.isInteger(e.by) && at[e.by] !== undefined ? { ...e, by: at[e.by] } : e)); }
       const left = croquet ? null : events.find(e => e.t === 'left');
@@ -211,7 +214,12 @@ function enterRoom({ code, seat, token, room, left }) {
       if (left && gone && game) { hud.log(`${gone} left the match`); hud.banner(null); }   // hud.banner shows who left for as long as that is true
     },
     onError(err) { if (!online) return; if (err && err.code === 'no-room') leaveRoom('That room has closed.'); else if (game && err && err.code === 'network') hud.toast('Connection lost. Trying again.'); } });
-  online = { session, code, seat, token, room, heard: 0 };   // heard: the moves that have come from the room
+  const o = online = { session, code, seat, token, room, heard: 0, outbox: null, returning: false };   // heard: the moves that have come from the room
+  // the moves made here go to the room one at a time, in the order they were made (lib/net.js Outbox); it says when it gives one up
+  o.outbox = new Outbox({ send: ev => session.send(ev), heard: () => o.heard, onDrop(why) {
+    if (online !== o) return;
+    hud.toast(why === 'old-app' || why === 'old-room' ? WHY[why] : why === 'stale' || why === 'not-driver' || why === 'away' ? 'Out of step with the room. Catching up.' : 'Could not reach the room.');
+  } });
   session.start();
   if (room && room.started) startOnline();
 }
@@ -225,7 +233,7 @@ function leaveRoom(why = '') {
     else api.leave({ code: o.code, token: o.token }).then(r => { if (r && r.left === false) tell(); }, () => {});   // before the start: give the seat back (if the host started in the meantime, say so instead)
     // croquet, in the middle of a match: a bot plays on for this player, and the seat is kept so the same person can take it back
     if (!why && game && game.phase !== 'over' && o.room && o.room.started && o.room.game === 'croquet') keep = { code: o.code, seat: o.seat, token: o.token, left: true };
-    o.session.stop();
+    o.session.stop(); o.outbox.stop();
   }
   online = null; pending = []; gone = ''; if (keep) saveSeat(keep); else clearSeat(); notice = why;
   if (game) quit(); else renderHome();
@@ -271,28 +279,18 @@ async function startRoom() {
   try { const r = await api.start({ code: online.code, token: online.token }); busy = false; if (online) { online.room = r.room; if (!game) startOnline(); } }
   catch (err) { notice = sayWhy(err); busy = false; if (online && !game) renderLobby(); }
 }
-/** A move made on this phone goes to the room; a dropped connection is retried, a move the room has moved past is dropped. */
-function sendMove(event, tries = 0, heard = online ? online.heard : 0) {
-  if (!online) return;
-  const o = online;
-  o.session.send(event).catch(err => {
-    if (online !== o) return;
-    const code = err && err.code;
-    if (code === 'old-app' || code === 'old-room') { hud.toast(WHY[code]); return; }   // other rules than the room's: sending it again cannot help
-    // out of date only because someone left or came back in the meantime (no move has come from the room since this one was made): it still stands, so send it again
-    if (code === 'stale' && o.heard === heard && tries < 8) { setTimeout(() => sendMove(event, tries + 1, heard), 300); return; }
-    // the room has moved past this move, or will not take it from this phone (another phone plays that bot now): drop it, the room's own moves put this phone right
-    if (code === 'stale' || code === 'not-driver' || code === 'away') { hud.toast('Out of step with the room. Catching up.'); return; }
-    if (tries < 40) setTimeout(() => sendMove(event, tries + 1, heard), 2000); else hud.toast('Could not reach the room.');
-  });
-}
+/** A move made on this phone goes to the room, behind any move still on its way there (the Outbox: a dropped connection is retried,
+ *  a move the room has played on past is dropped). */
+function sendMove(event) { if (online) online.outbox.push(event); }
 /** A bot has this phone's seat (its player walked out, from here or from another phone) and the player is here again: tell the room.
  *  The game hears it from the room like everyone else, in its place among the moves, so it is not sent as one of this phone's own. */
-function comeBack(o = online, event = { t: 'back', id: `${o.seat}-back-${Date.now().toString(36)}` }, tries = 0) {
+function comeBack(o = online, event = null, tries = 0) {
+  if (!event) { if (o.returning) return; o.returning = true; event = { t: 'back', id: `${o.seat}-back-${Date.now().toString(36)}` }; }   // one at a time
   api.send({ code: o.code, token: o.token, seq: o.session.total, event }).then(
-    () => { if (online === o) saveSeat({ code: o.code, seat: o.seat, token: o.token }); },
+    () => { o.returning = false; if (online === o) saveSeat({ code: o.code, seat: o.seat, token: o.token }); },
     err => {
       if (online !== o) return;
+      if (tries >= 40 || ['old-app', 'old-room', 'no-room', 'bad-token'].includes(err && err.code)) o.returning = false;   // this try is over
       const code = err && err.code;
       if (code === 'old-app' || code === 'old-room') hud.toast(WHY[code]);
       else if (code === 'no-room' || code === 'bad-token') { /* the room is gone: the next poll says so */ }

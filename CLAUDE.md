@@ -29,6 +29,7 @@
   - croquet also has `choose('foot' | 'roll' | 'mallet' | 'lie')` after a hit, `place(sideDegrees)` for the mallet-head step, `put(id, x, z)` to set a ball down, and `bots` (the seats a bot plays)
   - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page
   - `window.__stage` exposes the renderer, for draw-call counts.
+- `test/croquet-online.test.js` runs the whole croquet game under Node with a stand-in screen (no browser): one phone in an online match, fed the room's news through `remote()`, its clock run with `tick()`. Add a case there when the online handling in `sims/croquet/game.js` changes.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
 
 ## Game rules as built
@@ -61,7 +62,9 @@
 - Croquet rooms carry `mode` (`teams` or `race`), `v` (the rules version, `CROQUET_VERSION` in `sims/common/version.js`) and `bots` (the seats a bot plays). Raise the version whenever the croquet match state changes shape: a phone on another version is told to reload (`old-app`), and a room from an older version is not carried on (`old-room`).
 - One phone plays every bot, the driver: the lowest seat that still holds a person. A bot's stroke keeps the bot's seat as `by`; the room refuses one from any other phone (`not-driver`).
 - Leaving a started croquet match sends `left`: the seat joins `bots`, and the phone keeps its seat marked as left. `Rejoin your match` on the home screen walks back in and sends `back`, which takes the seat off `bots`. `left` and `back` are never refused as out of date. In bocce a player leaving still ends the match.
-- A phone takes back a shot of its own, unsent, if the room's shots arrived while it was rolling. A move refused as out of date is sent again only when nothing but `left` or `back` came in between.
+- A phone takes back a shot of its own, unsent, if the room's shots arrived while it was rolling.
+- A phone's moves go to the room one at a time, in the order they were made (`Outbox` in `lib/net.js`, tested in `test/net.test.js`). A move that had to wait or be sent again is dropped if a move has come from the room since it was made. A move refused as out of date is sent again only when nothing but `left` or `back` came in between.
+- A phone in a croquet match that hears `left` for its own seat answers with `back` (its player left and came straight back before the room had heard the `left`).
 - `room.mjs` must import `webcrypto` from `node:crypto`, and CI must use netlify-cli@26, the same version as the laptop.
 
 ## Players and art

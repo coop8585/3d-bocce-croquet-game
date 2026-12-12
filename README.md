@@ -27,6 +27,8 @@ Distances show in feet and inches, speeds in mph. The scoreboard, key moments an
 - A room is a five-character code kept by one Netlify Function (`/api/room`) in Netlify Blobs for 24 hours. No accounts.
 - Each stroke or throw travels as its aim, its power and the lie it left. The other phones replay it, then take the sender's lie as the
   truth, so small differences between phones cannot build up.
+- A phone's moves reach the room one at a time, in the order they were made, also after a dropped connection. A move the room has
+  already played on past is dropped, and the room's own moves put that phone right.
 - Closing the page and coming back on the same phone walks straight back into the match.
 - Croquet bots: in a Teams game a bot plays every seat nobody took, and in any croquet match a bot takes the ball of a player who
   leaves. One phone plays all the bots: the lowest seat that still has a person in it. The player who left sees

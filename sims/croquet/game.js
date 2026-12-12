@@ -482,9 +482,8 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
       if (reset >= 0) { hud.banner(null); world = makeWorld(); s = newGame(); meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
       if (last) { applySnap(last.after); hud.log(last.line); }
       // who left and who came back, every one of them, in the order it happened (a backlog skips the shots between, never these)
-      let seats = false; for (const e of all) if (seatEvent(e)) seats = seatChange(e) || seats;
-      if (reset < 0 && !last) {
-        if (!seats) return;
+      for (const e of all) if (seatEvent(e)) seatChange(e);
+      if (reset < 0 && !last) {   // (also when the news changed nothing here: this phone stopped to listen, so it must start again)
         if (s.phase === 'over') { paint(); stage.invalidate(); return; }   // a finished match: the result stays up, with the names as they now are
         proceed(true); return;   // the same lawn, but someone else may act now: a bot for the one who left, or the one who came back
       }
