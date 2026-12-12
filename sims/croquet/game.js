@@ -392,7 +392,9 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     swing({ by: s.turn, a: aim, p: clamp(power, 0.04, 1), from: { x: b.x, z: b.z }, ...(send ? { k: send.kind, o: send.ball } : {}) });
   }
   /** Start the swing for a move: this phone's own, or one played elsewhere and shown here. */
+  let undo = null;   // the lawn as it was before a shot played on this phone, kept until the shot has stopped
   function swing(move) {
+    undo = net && !playing ? snap() : null;
     phase = 'swing'; aim = want = move.a; pull = move.p; ghost(false); aimLine.hide(); hud.power(null); hud.actions([]); hud.hint('');
     anim = { t: 0, move, hit: false };
   }
@@ -408,6 +410,10 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
       const ev = playing; playing = null; applySnap(ev.after); hud.log(ev.line); hud.toast(ev.toast); phase = 'pause';
       clock.after(0.9, () => { if (queue.length) { phase = 'wait'; pump(); } else proceed(true); }); return;
     }
+    // The room played on while this shot was in the air (a bot's shot for someone who came back and has already played, or two phones out of step):
+    // the room's lie stands. This shot is taken back and never sent, so it cannot wipe out the one that landed.
+    if (undo && queue.some(e => e.t === 'stroke' || e.t === 'rematch')) { applySnap(undo); undo = null; phase = 'wait'; showStriker(false); pump(); return; }
+    undo = null;
     const me = s.turn, name = shown(me), events = netGateRuns(world.events);
     const before = P().next, turnsBefore = s.turns, pairsBefore = rules.teams(s).map(String);
     const r = rules.resolveStroke(s, events), again = s.turns === turnsBefore;
@@ -460,13 +466,28 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   }
   /** Shots arriving from the room. One at a time they are shown as they were played; a backlog is skipped to its last lie. */
   const playable = ev => ev.from && Number.isFinite(ev.from.x) && Number.isFinite(ev.from.z) && Number.isFinite(ev.a) && Number.isFinite(ev.p) && (!ev.k || !!body(ev.o));
+  /** Someone walked out of an online match, or came back: a bot plays the ball of a seat with nobody in it. True when it changed who plays what. */
+  const seatEvent = e => e.t === 'left' || e.t === 'back';
+  function seatChange(ev) {
+    const id = ev.seat, away = ev.t === 'left';
+    if (!Number.isInteger(id) || id < 0 || id >= players.length || away === botSeats.has(id)) return false;   // no such seat, or nothing new
+    const name = s.players[id].name, line = away ? `${name} left. A bot is playing ${colour(id)} for now.` : `${name} is back on ${colour(id)}.`;
+    if (away) botSeats.add(id); else botSeats.delete(id);
+    hud.log(line); hud.toast(line); return true;
+  }
   function pump() {
     if (disposed || !queue.length || playing || (phase !== 'wait' && phase !== 'over')) return;
     if (queue.length > 1 || queue[0].t !== 'stroke') {
       const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), last = all.filter((e, i) => i > reset && e.t === 'stroke').pop();
       if (reset >= 0) { hud.banner(null); world = makeWorld(); s = newGame(); meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
       if (last) { applySnap(last.after); hud.log(last.line); }
-      if (reset < 0 && !last) return;
+      // who left and who came back, every one of them, in the order it happened (a backlog skips the shots between, never these)
+      let seats = false; for (const e of all) if (seatEvent(e)) seats = seatChange(e) || seats;
+      if (reset < 0 && !last) {
+        if (!seats) return;
+        if (s.phase === 'over') { paint(); stage.invalidate(); return; }   // a finished match: the result stays up, with the names as they now are
+        proceed(true); return;   // the same lawn, but someone else may act now: a bot for the one who left, or the one who came back
+      }
       hud.banner(null); proceed(true); return;
     }
     const ev = queue.shift();
@@ -555,8 +576,14 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     /** Tests: put a ball somewhere on the lawn, bringing it into play if it is not yet. */
     put(id, x, z) { if (!s.players[id] || s.players[id].finished) return; s.players[id].inPlay = true; addBall(id, x, z); if (phase === 'aim') { replace(); refresh(true); } stage.invalidate(); },
     choose, snapshot: snap,
-    /** Shots played on other phones, in order. */
+    /** What happened on other phones, in order: shots, a rematch, and for an online match { t: 'left' | 'back', seat } when someone walks out or comes back. */
     remote(events) {
+      // someone else leaving or coming back while a shot is in this player's hands changes nothing about that shot: note it and leave the aim alone
+      if ((phase === 'aim' || phase === 'choose') && !queue.length && events.every(e => seatEvent(e) && e.seat !== s.turn)) {
+        let seats = false; for (const e of events) seats = seatChange(e) || seats;
+        if (seats) { paint(); stage.invalidate(); }
+        return;
+      }
       queue.push(...events);
       // the room is ahead of this phone (it rejoined, or fell out of step): stop waiting for a shot here and take the room's
       if (phase === 'aim' || phase === 'choose' || phase === 'bot') { botJob = null; ghost(false); aimLine.hide(); hud.power(null); hud.actions([]); phase = 'wait'; }

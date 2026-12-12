@@ -232,7 +232,8 @@ async function sendEvent(body, store, now) {
       if (away && (ev.t === 'stroke' || ev.t === 'rematch')) fail(403, 'away', 'You left this match. Rejoin it to play.');
       // A bot's shot is played by one phone, the driver: the lowest seat that still has a person in it. Its move keeps the bot's seat as by.
       if (ev.t === 'stroke' && bots.includes(ev.by)) {
-        const driver = Array.from({ length: room.seats }, (_, s) => s).find((s) => !bots.includes(s));
+        // (counted over the seats people hold: a race keeps its seat numbers when a guest gives one back before the start)
+        const driver = room.players.map((p) => p.seat).sort((x, y) => x - y).find((s) => !bots.includes(s));
         if (me.seat !== driver) fail(403, 'not-driver', 'Another phone is playing the bots.');
         by = ev.by;
       }

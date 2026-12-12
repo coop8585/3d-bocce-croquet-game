@@ -98,7 +98,12 @@ const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria
 function renderHome() {
   if (online) return renderLobby();
   keepPlace(() => {
-    const g = GAMES[setup.game];
+    const g = GAMES[setup.game], away = loadSeat();
+    if (away && away.left) {   // this player walked out of a croquet match that is still being played: a bot has their ball until they come back
+      const still = el('section', 'block still'); still.append(el('p', null, `Your croquet match is still going (room ${away.code}).`));
+      still.append(btn('act wide', 'Rejoin your match', () => rejoin()), btn('link', 'Forget this match', () => { clearSeat(); renderHome(); }));
+      home.append(still);
+    }
     const hero = el('section', 'hero'), copy = el('div', 'hero-copy');
     const h1 = el('h1'); h1.append('Bocce and croquet with friends, wherever they are.'); copy.append(h1);
     copy.append(el('p', 'lede', 'Everyone plays from their own phone. Start a game, text the link, and take your turns from the couch, the porch or three states away.'));
@@ -185,37 +190,44 @@ async function joinRoom(code) {
   catch (err) { notice = sayWhy(err); }
   busy = false; if (!game) renderHome();
 }
-function enterRoom({ code, seat, token, room }) {
+function enterRoom({ code, seat, token, room, left }) {
   // a croquet room made under other rules cannot be played from this phone: forget the seat and say so
   if (room && room.game === 'croquet' && room.v !== CROQUET_VERSION) { clearSeat(); notice = WHY['old-room']; renderHome(); return; }
-  saveSeat({ code, seat, token }); pending = []; gone = '';
+  // a player who walked out stays marked as out until the room has heard that they are back (comeBack)
+  saveSeat({ code, seat, token, left: !!left && !!room && !!room.started && Array.isArray(room.bots) && room.bots.includes(seat) }); pending = []; gone = '';
   const session = new RoomSession({ code, seat, token,
     onRoom(r) { if (!online) return; online.room = r; if (r.started && !game) startOnline(); else if (!game) renderLobby(); },
     onEvents(events) {
-      // someone closing the match is the shell's business; everything else is a move for the game
-      let moves = events.filter(e => e.t !== 'left');
-      // the room names the player of a move by seat; in a match with a gap in its seats the game counts them in order instead
-      if (online && online.place) moves = moves.map(e => (Number.isInteger(e.by) && online.place[e.by] !== undefined ? { ...e, by: online.place[e.by] } : e));
-      const left = events.find(e => e.t === 'left');
+      // In bocce someone walking out closes the match, which is the shell's business. In croquet a bot takes their ball,
+      // so leaving and coming back go to the game with the moves, each in its place among them.
+      const croquet = !!online && !!online.room && online.room.game === 'croquet', seatEvent = e => e.t === 'left' || e.t === 'back';
+      let moves = croquet ? events : events.filter(e => e.t !== 'left');
+      if (online) online.heard += moves.filter(e => !seatEvent(e)).length;
+      // the room names players by seat; in a match with a gap in its seats the game counts them in order instead
+      if (online && online.place) { const at = online.place; moves = moves.map(e => (seatEvent(e) ? { ...e, seat: at[e.seat] } : Number.isInteger(e.by) && at[e.by] !== undefined ? { ...e, by: at[e.by] } : e)); }
+      const left = croquet ? null : events.find(e => e.t === 'left');
       if (left && online) gone = (online.room.players.find(p => p.seat === left.seat) || {}).name || 'A player';
       if (moves.length) { if (game) game.remote(moves); else pending.push(...moves); }
       if (left && gone && game) { hud.log(`${gone} left the match`); hud.banner(null); }   // hud.banner shows who left for as long as that is true
     },
     onError(err) { if (!online) return; if (err && err.code === 'no-room') leaveRoom('That room has closed.'); else if (game && err && err.code === 'network') hud.toast('Connection lost. Trying again.'); } });
-  online = { session, code, seat, token, room };
+  online = { session, code, seat, token, room, heard: 0 };   // heard: the moves that have come from the room
   session.start();
   if (room && room.started) startOnline();
 }
 function leaveRoom(why = '') {
+  let keep = null;
   if (online) {
     const o = online, ev = { t: 'left' };
     // walking out of a match (finished or not): tell the others, so they are not left waiting for a turn or a rematch that will not come
     const tell = (n = 0) => o.session.send(ev).catch(err => { if (err && err.code !== 'no-room' && err.code !== 'bad-token' && n < 5) setTimeout(() => tell(n + 1), 1500); });
     if (gone) { /* the match is already over for everyone */ } else if (o.room && o.room.started) tell();
     else api.leave({ code: o.code, token: o.token }).then(r => { if (r && r.left === false) tell(); }, () => {});   // before the start: give the seat back (if the host started in the meantime, say so instead)
+    // croquet, in the middle of a match: a bot plays on for this player, and the seat is kept so the same person can take it back
+    if (!why && game && game.phase !== 'over' && o.room && o.room.started && o.room.game === 'croquet') keep = { code: o.code, seat: o.seat, token: o.token, left: true };
     o.session.stop();
   }
-  online = null; pending = []; gone = ''; clearSeat(); notice = why;
+  online = null; pending = []; gone = ''; if (keep) saveSeat(keep); else clearSeat(); notice = why;
   if (game) quit(); else renderHome();
 }
 function renderLobby() {
@@ -260,17 +272,32 @@ async function startRoom() {
   catch (err) { notice = sayWhy(err); busy = false; if (online && !game) renderLobby(); }
 }
 /** A move made on this phone goes to the room; a dropped connection is retried, a move the room has moved past is dropped. */
-function sendMove(event, tries = 0) {
+function sendMove(event, tries = 0, heard = online ? online.heard : 0) {
   if (!online) return;
   const o = online;
   o.session.send(event).catch(err => {
     if (online !== o) return;
     const code = err && err.code;
     if (code === 'old-app' || code === 'old-room') { hud.toast(WHY[code]); return; }   // other rules than the room's: sending it again cannot help
+    // out of date only because someone left or came back in the meantime (no move has come from the room since this one was made): it still stands, so send it again
+    if (code === 'stale' && o.heard === heard && tries < 8) { setTimeout(() => sendMove(event, tries + 1, heard), 300); return; }
     // the room has moved past this move, or will not take it from this phone (another phone plays that bot now): drop it, the room's own moves put this phone right
     if (code === 'stale' || code === 'not-driver' || code === 'away') { hud.toast('Out of step with the room. Catching up.'); return; }
-    if (tries < 40) setTimeout(() => sendMove(event, tries + 1), 2000); else hud.toast('Could not reach the room.');
+    if (tries < 40) setTimeout(() => sendMove(event, tries + 1, heard), 2000); else hud.toast('Could not reach the room.');
   });
+}
+/** A bot has this phone's seat (its player walked out, from here or from another phone) and the player is here again: tell the room.
+ *  The game hears it from the room like everyone else, in its place among the moves, so it is not sent as one of this phone's own. */
+function comeBack(o = online, event = { t: 'back', id: `${o.seat}-back-${Date.now().toString(36)}` }, tries = 0) {
+  api.send({ code: o.code, token: o.token, seq: o.session.total, event }).then(
+    () => { if (online === o) saveSeat({ code: o.code, seat: o.seat, token: o.token }); },
+    err => {
+      if (online !== o) return;
+      const code = err && err.code;
+      if (code === 'old-app' || code === 'old-room') hud.toast(WHY[code]);
+      else if (code === 'no-room' || code === 'bad-token') { /* the room is gone: the next poll says so */ }
+      else if (tries < 40) setTimeout(() => comeBack(o, event, tries + 1), 2000); else hud.toast('Could not reach the room.');
+    });
 }
 
 // ---------------------------------------------------------------- the on-court HUD
@@ -403,7 +430,8 @@ function paintMap() {
   const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); if (data.mapDraw) data.mapDraw(g, w, h);
 }
 ui.mapBtn.onclick = () => { data.mapOn = !data.mapOn; ui.map.hidden = !data.mapOn; ui.mapBtn.setAttribute('aria-pressed', String(data.mapOn)); if (data.mapOn) paintMap(); };
-const leaving = () => !game || gone || game.phase === 'over' || confirm(online ? 'Leave this match? The others cannot finish it without you.' : 'Leave this match?');
+const leaving = () => !game || gone || game.phase === 'over' || confirm(!online ? 'Leave this match?'
+  : online.room && online.room.game === 'croquet' ? 'Leave this match? A bot will play for you, and you can come back.' : 'Leave this match? The others cannot finish it without you.');
 const exit = () => (online ? leaveRoom() : quit());
 $('#btn-quit').onclick = () => { if (leaving()) exit(); };
 
@@ -428,17 +456,21 @@ function startLocal() {
 }
 function startOnline() {
   const { room, seat } = online, person = (p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: cleanLook(p.look, i) });
+  const bots = room.game === 'croquet' && Array.isArray(room.bots) ? room.bots : [];   // the seats a bot plays: the ones nobody took, and the ones whose player has walked out
   if (room.game === 'croquet' && room.mode === 'teams') {
     // one player for every seat: the person in it, or a bot in a seat nobody took (a seat on room.bots that a person holds is theirs, with a bot playing it for now)
     const players = Array.from({ length: room.seats }, (_, i) => { const p = room.players.find(q => q.seat === i); return p ? person(p, i) : botPlayer(i); });
-    begin('croquet', players, { mine: [seat], send: sendMove }, room.court, { mode: 'teams', bots: Array.isArray(room.bots) ? room.bots : [] });
+    begin('croquet', players, { mine: [seat], send: sendMove }, room.court, { mode: 'teams', bots });
   } else {
     // the players in seat order. A seat given back before the start leaves a gap, so this phone's place is its place in that order, not its seat number
     const order = room.players.slice().sort((a, b) => a.seat - b.seat), at = order.findIndex(p => p.seat === seat);
-    online.place = order.some((p, i) => p.seat !== i) ? Object.fromEntries(order.map((p, i) => [p.seat, i])) : null;
-    begin(room.game, order.map(person), { mine: [at < 0 ? seat : at], send: sendMove }, room.court, { mode: 'race' });
+    const place = online.place = order.some((p, i) => p.seat !== i) ? Object.fromEntries(order.map((p, i) => [p.seat, i])) : null;
+    // the room hears every move by seat number, a bot's too
+    const send = place ? ev => sendMove(Number.isInteger(ev.by) && order[ev.by] ? { ...ev, by: order[ev.by].seat } : ev) : sendMove;
+    begin(room.game, order.map(person), { mine: [at < 0 ? seat : at], send }, room.court, { mode: 'race', bots: place ? bots.map(b => place[b]) : bots });
   }
   if (pending.length) game.remote(pending.splice(0));
+  if (room.game === 'croquet' && bots.includes(seat)) comeBack();   // a bot has this player's ball: say they are back
 }
 function quit() {
   if (game) { game.dispose(); game = null; window.__game = null; }
@@ -458,12 +490,14 @@ if (location.hash === '#play') history.replaceState(null, '', location.pathname 
 const seatSaved = loadSeat();
 if (seatSaved && joinCode === seatSaved.code) { joinCode = ''; history.replaceState(null, '', location.pathname); }   // the invite to the room this phone is already in
 function rejoin(tries = 0) {
-  if (online || game || !loadSeat()) return;
+  const saved = loadSeat();
+  if (online || game || !saved) return;
   home.textContent = '';
-  const box = el('section', 'lobby'); box.append(el('h1', null, tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', tries ? 'No connection yet. Trying again every few seconds.' : `Room ${seatSaved.code}`));
+  const box = el('section', 'lobby'); box.append(el('h1', null, tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', tries ? 'No connection yet. Trying again every few seconds.' : `Room ${saved.code}`));
   box.append(btn('link', 'Forget this match and start over', () => { clearSeat(); renderHome(); })); home.append(box);
-  api.poll(seatSaved.code, 0).then(
-    r => { if (online || game || !loadSeat()) return; enterRoom({ ...seatSaved, room: r.room }); if (!game) renderHome(); },
+  api.poll(saved.code, 0).then(
+    r => { if (online || game || !loadSeat()) return; enterRoom({ ...saved, room: r.room }); if (!game) renderHome(); },
     err => { if (online || game || !loadSeat()) return; if (err && err.code === 'no-room') { clearSeat(); notice = 'That match has closed.'; renderHome(); } else setTimeout(() => rejoin(tries + 1), 3000); });
 }
-if (seatSaved && !joinCode) rejoin(); else renderHome();
+// (a croquet match this player walked out of waits on the home screen for them to ask)
+if (seatSaved && !seatSaved.left && !joinCode) rejoin(); else renderHome();

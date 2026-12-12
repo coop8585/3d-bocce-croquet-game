@@ -326,6 +326,19 @@ test('a race room: a person who leaves is replaced by a bot too', async () => {
   assert.equal((await ev(s, code, host, 1, stroke(1))).body.seq, 1);
   assert.equal((await roomOf(s, code)).events[1].by, 1);
 });
+test('a race room with a gap in its seats: the lowest seat that holds a person plays the bots', async () => {
+  const s = memStore(), a = await call(s, post({ op: 'create', game: 'croquet', seats: 4, v: V, name: 'A' })), code = a.body.code;
+  const b = await call(s, post({ op: 'join', code, v: V, name: 'B' })), c = await call(s, post({ op: 'join', code, v: V, name: 'C' }));
+  await call(s, post({ op: 'leave', code, token: b.body.token }));        // seat 1 is given back before the start: the players hold seats 0 and 2
+  await call(s, post({ op: 'start', code, token: a.body.token }));
+  assert.deepEqual((await roomOf(s, code)).room.players.map(p => p.seat), [0, 2]);
+  await ev(s, code, a.body.token, 0, { t: 'left' });                      // the host walks out: seat 2 holds the only person left
+  const played = await ev(s, code, c.body.token, 1, stroke(0));           // ...who plays the host's ball
+  assert.equal(played.status, 200); assert.equal((await roomOf(s, code)).events[1].by, 0);
+  await ev(s, code, a.body.token, 2, { t: 'back' }); await ev(s, code, c.body.token, 3, { t: 'left' });
+  const other = await ev(s, code, a.body.token, 4, stroke(2));            // and the other way round: the host plays the ball of seat 2
+  assert.equal(other.status, 200); assert.equal((await roomOf(s, code)).events[4].by, 2);
+});
 test('a bot move that lost the race is refused as stale', async () => {
   const s = memStore(), { code, host, guest } = await teamsStarted(s);
   await ev(s, code, guest, 0, { t: 'rematch' });
