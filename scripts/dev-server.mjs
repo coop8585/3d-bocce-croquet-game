@@ -4,13 +4,12 @@
 //   node scripts/dev-server.mjs [port]        (default 8888; this computer only)
 // Then open http://127.0.0.1:8888/ and, for a second phone, the same address in a private window.
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handle } from '../netlify/functions/room.mjs';
 
-const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const port = Number(process.argv[2]) || 8888;
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff' };
@@ -28,31 +27,66 @@ function memStore() {
     async remove(code) { m.delete(code); },
   };
 }
-const store = memStore();
+
+/** Whether a path, already resolved, lies inside root with no hidden part (.git, .env, .superpowers) on the way to it. */
+function inside(root, file) {
+  const rel = relative(root, file);
+  return !!rel && !isAbsolute(rel) && rel.split(/[\\/]/).every(part => part && part !== '..' && !part.startsWith('.'));
+}
+/**
+ * The file a request path names, or null when it is not served: a path that does not decode, one written with a backslash
+ * or a control character (Windows reads a backslash as a folder separator, so it would slip past a check made on '/'),
+ * anything outside root or hidden, and any kind of file the site does not use.
+ * @param {string} root @param {string} pathname the path as it came in the request, still percent-encoded
+ */
+export function fileFor(root, pathname) {
+  let path; try { path = decodeURIComponent(pathname); } catch { return null; }
+  if ([...path].some(ch => ch === '\\' || ch.charCodeAt(0) < 32)) return null;
+  if (path.endsWith('/')) path += 'index.html';
+  const file = resolve(root, `.${path}`);
+  return inside(root, file) && TYPES[extname(file).toLowerCase()] ? file : null;
+}
+/** A browser on this computer asked for this computer by name. Any other name is another site pointed here (DNS rebinding). */
+export const hostOk = (host, port) => host === `127.0.0.1:${port}` || host === `localhost:${port}`;
 
 const plain = (res, status, text) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(text); };
 
-const server = createServer(async (req, res) => {
+/** The server, not yet listening. root: the folder it serves (the repository). */
+export function devServer(root = ROOT) {
+  const store = memStore();
+  const home = realpath(root);   // links and short names resolved, to compare with a file's real place
+  return createServer(async (req, res) => {
   try {
+    const port = req.socket.localPort, host = req.headers.host || '';
+    if (!hostOk(host, port)) return plain(res, 403, 'Not served under that name.');
     const url = new URL(req.url || '/', `http://127.0.0.1:${port}`);
     if (url.pathname === '/api/room') {
+      // a page from another site may not use the rooms: a browser names the page's site in Origin
+      const origin = req.headers.origin;
+      if (origin !== undefined && origin !== `http://${host}`) return plain(res, 403, 'Not served to that site.');
       const chunks = []; for await (const c of req) chunks.push(c);
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks);
       const out = await handle(new Request(url, { method: req.method, body }), store);
       res.writeHead(out.status, Object.fromEntries(out.headers)); res.end(await out.text()); return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Use GET.');
-    let path; try { path = decodeURIComponent(url.pathname); } catch { return plain(res, 400, 'Bad path.'); }
-    if (path.endsWith('/')) path += 'index.html';
-    // only files inside the repository, and nothing hidden (.git, .env, .superpowers)
-    const file = resolve(root, `.${path}`);
-    if (!file.startsWith(root + sep) || path.split('/').some(part => part.startsWith('.'))) return plain(res, 403, 'Not served.');
+    // only the site's own kinds of file, inside the repository, and nothing hidden
+    const file = fileFor(root, url.pathname);
+    if (!file) return plain(res, 403, 'Not served.');
     const info = await stat(file).catch(() => null);
     if (!info || !info.isFile()) return plain(res, 404, 'Not found.');
+    // the same test on where the file really is: a folder link, or a Windows short name, can lead somewhere else
+    if (!inside(await home, await realpath(file))) return plain(res, 403, 'Not served.');
     res.writeHead(200, { 'Content-Type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(req.method === 'HEAD' ? undefined : await readFile(file));
   } catch (err) {
     console.error(err); if (!res.headersSent) plain(res, 500, 'Server error.'); else res.end();
   }
-});
-server.listen(port, '127.0.0.1', () => console.log(`Sportifacts dev server: http://127.0.0.1:${port}/  (rooms are kept in memory)`));
+  });
+}
+
+// run as a program (not loaded by a test): listen on this computer only
+if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
+  const port = Number(process.argv[2]) || 8888;
+  devServer().listen(port, '127.0.0.1', () => console.log(`Sportifacts dev server: http://127.0.0.1:${port}/  (rooms are kept in memory)`));
+}
