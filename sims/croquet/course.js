@@ -11,7 +11,9 @@ export const WICKET = { width: 0.2, height: 0.3, wire: 0.007 };
 export const STAKE_R = 0.019;
 export const MALLET_HEAD = ft(0.75);   // 9 inches
 export const V_MAX = 6.2;         // ball speed off a full swing, m/s
-export const COLORS = [{ name: 'Blue', hex: '#1f55d6' }, { name: 'Red', hex: '#d8261c' }, { name: 'Black', hex: '#1b1b1f' }, { name: 'Yellow', hex: '#f0c419' }];
+// The balls in order of play: the classic six, then two more. ink is the text colour that reads on the ball's colour.
+export const COLORS = [{ name: 'Blue', hex: '#1f55d6', ink: '#ffffff' }, { name: 'Red', hex: '#d8261c', ink: '#ffffff' }, { name: 'Black', hex: '#1b1b1f', ink: '#ffffff' }, { name: 'Yellow', hex: '#f0c419', ink: '#15211a' },
+  { name: 'Green', hex: '#2ee66b', ink: '#15211a' }, { name: 'Orange', hex: '#f07f1c', ink: '#ffffff' }, { name: 'Purple', hex: '#8b3fd9', ink: '#ffffff' }, { name: 'Pink', hex: '#ff6fb5', ink: '#15211a' }];
 
 export const STAKES = { start: { x: 0, z: ft(3) }, turn: { x: 0, z: ft(47) } };
 // The nine wickets. Every wicket is run along the length of the lawn.

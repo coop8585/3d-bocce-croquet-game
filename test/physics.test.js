@@ -101,7 +101,7 @@ test('croquet: every target in the sequence can be made in order, ending on the 
     assert.equal(s.players[0].next, i + 1, `target ${i} (${t.type} ${t.gate || t.post}) was not made`);
     if (i < C.SEQ.length - 1) { assert.ok(r.earned >= 1, `target ${i} gave no bonus stroke`); assert.equal(s.turn, 0); }
   }
-  assert.equal(s.phase, 'over'); assert.equal(s.winner, 0);
+  assert.equal(s.phase, 'over'); assert.deepEqual(s.winner, [0]);
 });
 
 test('bocce loft: holding longer lofts the ball higher, it carries further and rolls less, and power still sets the length', () => {
