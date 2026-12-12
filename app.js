@@ -248,7 +248,18 @@ const hud = {
   turn(t) { ui.turn.hidden = !t; if (!t) return; ui.turn.textContent = ''; const d = el('span', 'dot'); d.style.background = t.color; ui.turn.append(d, el('b', null, t.name), el('span', null, t.detail)); },
   score(items, sub) {
     ui.score.textContent = '';
-    for (const it of items) { const c = el('span', 'chip'); c.style.setProperty('--c', it.color); c.append(el('i'), el('span', 'chip-name', it.name), el('b', null, String(it.value))); if (it.sub) c.append(el('small', null, it.sub)); ui.score.append(c); }
+    // optional on an item: pair (chips that share a number are drawn joined, in the order given) and tag (a short word after the value)
+    let box = null, boxPair = null;
+    for (const it of items) {
+      const c = el('span', 'chip'); c.style.setProperty('--c', it.color); c.append(el('i'));
+      if (it.name) c.append(el('span', 'chip-name', it.name));
+      c.append(el('b', null, String(it.value)));
+      if (it.sub) c.append(el('small', null, it.sub));
+      if (it.tag) c.append(el('small', 'chip-tag', it.tag));
+      if (it.pair == null) { box = null; boxPair = null; ui.score.append(c); continue; }
+      if (!box || boxPair !== it.pair) { box = el('span', 'pair'); boxPair = it.pair; ui.score.append(box); }
+      box.append(c);
+    }
     data.sub = sub || '';
   },
   hint(text) { ui.hint.textContent = text || ''; ui.hint.hidden = !text; },
