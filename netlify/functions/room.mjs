@@ -3,6 +3,7 @@
 import { webcrypto as crypto } from 'node:crypto';   // not a global on every Node runtime Netlify may pick
 import { getStore } from '@netlify/blobs';
 import { cleanCourt } from '../../sims/common/courts.js';   // the courts each game can be played on (bundled in)
+import { CROQUET_VERSION } from '../../sims/common/version.js';   // the croquet rules this build plays
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -11,6 +12,9 @@ const MAX_EVENT_BYTES = 8000;
 const MAX_EVENTS = 3000;
 const RETRIES = 4;
 const SEAT_RULES = { bocce: [2, 4], croquet: [2, 3, 4] };
+const TEAM_SEATS = [4, 6, 8];   // a croquet Teams game: seats nobody takes are played by bots
+const OLD_APP = [426, 'old-app', 'Reload to get the latest version.'];
+const OLD_ROOM = [410, 'old-room', 'The game was updated. Start a new match.'];
 
 class HttpError extends Error {
   constructor(status, error, message, extra) {
@@ -55,7 +59,22 @@ function publicRoom(r) {
     started: r.started,
     createdAt: r.createdAt,
     players: r.players.map((p) => ({ seat: p.seat, name: p.name, look: p.look })),
+    // croquet: the game being played, the rules version the room was made with (none on a room from before versions),
+    // and the seats a bot is playing: the ones nobody took, and the ones whose player has left for now
+    ...(r.game === 'croquet' ? { mode: r.mode === 'teams' ? 'teams' : 'race', v: r.v, bots: (r.bots || []).slice().sort((a, b) => a - b) } : {}),
   };
+}
+
+/**
+ * Croquet only: is this phone playing the same rules as the room? The whole match state travels with every move and its
+ * shape belongs to the rules version, so two versions cannot share a room. A phone behind the room is told to reload;
+ * a phone ahead of it (the room was made before an update) is told the match cannot go on.
+ */
+function checkVersion(room, v) {
+  if (room.game !== 'croquet') return;
+  if (room.v === undefined) { if (v !== undefined) fail(...OLD_ROOM); return; }   // an old room: only old phones play it
+  if (!Number.isInteger(v) || v < room.v) fail(...OLD_APP);
+  if (v > room.v) fail(...OLD_ROOM);
 }
 
 function newCode() {
@@ -95,10 +114,12 @@ async function update(store, code, now, mutate) {
 
 async function createRoom(body, store, now) {
   const game = body.game;
-  const rules = SEAT_RULES[game];
-  if (!rules) fail(400, 'bad-game', 'Game must be bocce or croquet.');
+  if (!Object.hasOwn(SEAT_RULES, game)) fail(400, 'bad-game', 'Game must be bocce or croquet.');
+  const croquet = game === 'croquet', mode = croquet && body.mode === 'teams' ? 'teams' : 'race';
+  if (croquet && body.v !== CROQUET_VERSION) fail(...OLD_APP);
+  const rules = croquet && mode === 'teams' ? TEAM_SEATS : SEAT_RULES[game];
   const seats = body.seats;
-  if (!rules.includes(seats)) fail(400, 'bad-seats', `${game} needs ${rules.join(', ')} players.`);
+  if (!rules.includes(seats)) fail(400, 'bad-seats', `${croquet && mode === 'teams' ? 'A Teams game' : game} needs ${rules.join(', ')} players.`);
   for (let i = 0; i < 20; i++) {
     const code = newCode();
     const token = crypto.randomUUID();
@@ -111,6 +132,7 @@ async function createRoom(body, store, now) {
       createdAt: now,
       players: [{ seat: 0, name: cleanName(body.name, 0), look: cleanLook(body.look), token }],
       events: [],
+      ...(croquet ? { mode, v: CROQUET_VERSION, bots: [] } : {}),
     };
     // etag null = create only; false means the code is taken (or expired-but-present: check).
     if (await store.write(code, room, null)) {
@@ -127,6 +149,7 @@ async function joinRoom(body, store, now) {
   let token = '';
   let seat = -1;
   const res = await update(store, code, now, (room) => {
+    checkVersion(room, body.v);
     if (room.started) fail(409, 'started', 'That match has already started.');
     const taken = new Set(room.players.map((p) => p.seat));
     for (let s = 0; s < room.seats; s++) {
@@ -154,6 +177,10 @@ async function startRoom(body, store, now) {
     if (room.started) return { noWrite: true, body: (r) => ({ room: publicRoom(r) }) };
     if (room.game === 'bocce') {
       if (room.players.length < room.seats) fail(409, 'not-ready', 'Bocce needs every seat filled.');
+    } else if (room.mode === 'teams') {
+      // Teams keeps its 4, 6 or 8 balls: every seat nobody took is played by a bot, and the host may start alone
+      const taken = new Set(room.players.map((p) => p.seat));
+      room.bots = Array.from({ length: room.seats }, (_, s) => s).filter((s) => !taken.has(s));
     } else {
       if (room.players.length < 2) fail(409, 'not-ready', 'Croquet needs at least 2 players.');
       room.seats = room.players.length;
@@ -173,28 +200,52 @@ async function sendEvent(body, store, now) {
   }
   if (!Number.isInteger(body.seq) || body.seq < 0) fail(400, 'bad-request', 'seq must be a non-negative integer.');
   // Only the moves the games know. A stroke or a throw must carry its aim, its power and the lie it left.
-  if (!['stroke', 'throw', 'rematch', 'left'].includes(ev.t)) fail(400, 'bad-event', 'Unknown kind of event.');
+  if (!['stroke', 'throw', 'rematch', 'left', 'back'].includes(ev.t)) fail(400, 'bad-event', 'Unknown kind of event.');
   if (ev.id !== undefined && (typeof ev.id !== 'string' || ev.id.length > 48)) fail(400, 'bad-event', 'Bad event id.');
   if (ev.t === 'stroke' || ev.t === 'throw') {
     if (!Number.isFinite(ev.a) || !Number.isFinite(ev.p) || ev.p < 0 || ev.p > 1 || !isPlainObject(ev.after)) fail(400, 'bad-event', 'A move needs its aim, power and result.');
     if (ev.l !== undefined && (!Number.isFinite(ev.l) || ev.l < 0 || ev.l > 1)) fail(400, 'bad-event', 'Loft runs from 0 to 1.');
   }
+  if (ev.t === 'stroke') {   // croquet: a send says which kind (foot on the striker's ball, or none) and which ball is sent
+    if (ev.k !== undefined && ev.k !== 'foot' && ev.k !== 'roll') fail(400, 'bad-event', 'Unknown kind of shot.');
+    if (ev.k !== undefined ? !(Number.isInteger(ev.o) && ev.o >= 0 && ev.o <= 7) : ev.o !== undefined) fail(400, 'bad-event', 'A send names the ball it sends, and only a send does.');
+  }
   const res = await update(store, code, now, (room) => {
     const me = typeof body.token === 'string' ? room.players.find((p) => p.token === body.token) : null;
     if (!me) fail(403, 'bad-token', 'Your seat in this room could not be verified.');
+    checkVersion(room, body.v);
+    // The seats a bot is playing. Only croquet has them (a croquet room from before versions has none, and plays as it did).
+    const bots = room.game === 'croquet' && room.v !== undefined ? room.bots : null;
+    if (ev.t === 'back' && !bots) fail(400, 'bad-event', 'Unknown kind of event.');
     if (!room.started) fail(409, 'not-started', 'The match has not started yet.');
     // The same event sent twice (the first reply was lost on the way back) is answered, not stored again.
     if (ev.id) {
       const at = room.events.findIndex((e) => e.id === ev.id && e.seat === me.seat);
       if (at >= 0) return { noWrite: true, body: (r) => ({ seq: at, total: r.events.length, repeat: true }) };
     }
-    // Walking out is true whatever this phone had seen of the room, so it is never refused as out of date.
-    if (ev.t !== 'left' && body.seq !== room.events.length) {
+    let by = me.seat;
+    if (bots) {
+      const away = bots.includes(me.seat);
+      // coming back from a seat that never left: nothing to do, and nothing for the other phones to hear
+      if (ev.t === 'back' && !away) return { noWrite: true, body: (r) => ({ seq: -1, total: r.events.length }) };
+      // a bot has this player's ball until they come back
+      if (away && (ev.t === 'stroke' || ev.t === 'rematch')) fail(403, 'away', 'You left this match. Rejoin it to play.');
+      // A bot's shot is played by one phone, the driver: the lowest seat that still has a person in it. Its move keeps the bot's seat as by.
+      if (ev.t === 'stroke' && bots.includes(ev.by)) {
+        const driver = Array.from({ length: room.seats }, (_, s) => s).find((s) => !bots.includes(s));
+        if (me.seat !== driver) fail(403, 'not-driver', 'Another phone is playing the bots.');
+        by = ev.by;
+      }
+    }
+    // Walking out, or coming back, is true whatever this phone had seen of the room, so it is never refused as out of date.
+    if (ev.t !== 'left' && ev.t !== 'back' && body.seq !== room.events.length) {
       fail(409, 'stale', 'Your view is out of date.', { total: room.events.length });
     }
     if (room.events.length >= MAX_EVENTS) fail(409, 'room-full-of-events', 'This match has reached its event limit.');
+    if (bots && ev.t === 'left' && !bots.includes(me.seat)) room.bots = [...bots, me.seat];
+    if (bots && ev.t === 'back') room.bots = bots.filter((s) => s !== me.seat);
     // seat, by and at are the server's word, whatever the phone sent
-    room.events.push({ ...ev, ...(ev.t === 'stroke' || ev.t === 'throw' ? { by: me.seat } : {}), seat: me.seat, at: now });
+    room.events.push({ ...ev, ...(ev.t === 'stroke' || ev.t === 'throw' ? { by } : {}), seat: me.seat, at: now });
     return { body: (r) => ({ seq: r.events.length - 1, total: r.events.length }) };
   });
   return json(200, res);
