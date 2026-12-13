@@ -408,3 +408,31 @@ test('bocce: left does not make a bot, and there is no coming back', async () =>
   assert.equal(back.status, 400); assert.equal(back.body.error, 'bad-event');
   assert.equal((await call(s, post({ op: 'event', code, token: host, seq: 2, event: { t: 'throw', a: 1, p: 0.5, after: {}, k: 'kick', by: 1 } }))).body.seq, 2);   // k means nothing to bocce
 });
+
+test('events: a lost turn (forfeit) needs its result, and by is the sender', async () => {
+  const T = 1797000000000, s = memStore();
+  const c = await call(s, post({ op: 'create', game: 'croquet', seats: 2, v: V, name: 'A', look: 'polo' }), T);
+  const code = c.body.code, host = c.body.token;
+  const j = await call(s, post({ op: 'join', code, v: V, name: 'Brad', look: 'brad' }), T + 1);
+  await call(s, post({ op: 'start', code, token: host }), T + 2);
+  assert.equal((await call(s, post({ op: 'event', code, token: j.body.token, seq: 0, v: V, event: { t: 'forfeit' } }), T + 3)).body.error, 'bad-event');
+  const ok = await call(s, post({ op: 'event', code, token: j.body.token, seq: 0, v: V, event: { t: 'forfeit', id: '1-dog-3', by: 0, after: { s: {}, balls: [] } } }), T + 4);
+  assert.equal(ok.status, 200); assert.equal(ok.body.seq, 0);
+  const all = await call(s, get(`code=${code}&since=0`), T + 5);
+  assert.equal(all.body.events[0].t, 'forfeit'); assert.equal(all.body.events[0].by, 1);
+});
+
+const forfeit = by => ({ t: 'forfeit', by, after: { s: {}, balls: [] } });
+test('a lost turn follows the rules of a shot: the driver plays it for a bot, nobody else does, and not a player who left', async () => {
+  const s = memStore(), { code, host, guest } = await teamsStarted(s);
+  const no = await ev(s, code, guest, 0, forfeit(2));
+  assert.equal(no.status, 403); assert.equal(no.body.error, 'not-driver');
+  assert.equal((await ev(s, code, host, 0, forfeit(2))).body.seq, 0);      // the driver, for the bot in seat 2: by stays 2
+  assert.equal((await ev(s, code, guest, 1, forfeit(0))).body.seq, 1);     // a person's own lost turn: by is the sender, whatever it said
+  assert.equal((await ev(s, code, guest, 0, forfeit(1))).body.error, 'stale');
+  await ev(s, code, guest, 2, { t: 'left' });
+  const away = await ev(s, code, guest, 3, forfeit(1)); assert.equal(away.status, 403); assert.equal(away.body.error, 'away');
+  const { events } = await roomOf(s, code);
+  assert.deepEqual(events.map(e => [e.t, e.by, e.seat]), [['forfeit', 2, 0], ['forfeit', 1, 1], ['left', undefined, 1]]);
+});
+

@@ -199,8 +199,10 @@ async function sendEvent(body, store, now) {
     fail(413, 'too-big', 'That event is too large.');
   }
   if (!Number.isInteger(body.seq) || body.seq < 0) fail(400, 'bad-request', 'seq must be a non-negative integer.');
-  // Only the moves the games know. A stroke or a throw must carry its aim, its power and the lie it left.
-  if (!['stroke', 'throw', 'rematch', 'left', 'back'].includes(ev.t)) fail(400, 'bad-event', 'Unknown kind of event.');
+  // Only the moves the games know. A stroke or a throw must carry its aim, its power and the lie it left; a forfeit (a
+  // croquet turn lost without a shot: Brad and Cooper's dogs) must carry the lie it left.
+  if (!['stroke', 'throw', 'forfeit', 'rematch', 'left', 'back'].includes(ev.t)) fail(400, 'bad-event', 'Unknown kind of event.');
+  if (ev.t === 'forfeit' && !isPlainObject(ev.after)) fail(400, 'bad-event', 'A lost turn needs its result.');
   if (ev.id !== undefined && (typeof ev.id !== 'string' || ev.id.length > 48)) fail(400, 'bad-event', 'Bad event id.');
   if (ev.t === 'stroke' || ev.t === 'throw') {
     if (!Number.isFinite(ev.a) || !Number.isFinite(ev.p) || ev.p < 0 || ev.p > 1 || !isPlainObject(ev.after)) fail(400, 'bad-event', 'A move needs its aim, power and result.');
@@ -229,9 +231,9 @@ async function sendEvent(body, store, now) {
       // coming back from a seat that never left: nothing to do, and nothing for the other phones to hear
       if (ev.t === 'back' && !away) return { noWrite: true, body: (r) => ({ seq: -1, total: r.events.length }) };
       // a bot has this player's ball until they come back
-      if (away && (ev.t === 'stroke' || ev.t === 'rematch')) fail(403, 'away', 'You left this match. Rejoin it to play.');
-      // A bot's shot is played by one phone, the driver: the lowest seat that still has a person in it. Its move keeps the bot's seat as by.
-      if (ev.t === 'stroke' && bots.includes(ev.by)) {
+      if (away && (ev.t === 'stroke' || ev.t === 'forfeit' || ev.t === 'rematch')) fail(403, 'away', 'You left this match. Rejoin it to play.');
+      // A bot's shot (or its lost turn) is played by one phone, the driver: the lowest seat that still has a person in it. Its move keeps the bot's seat as by.
+      if ((ev.t === 'stroke' || ev.t === 'forfeit') && bots.includes(ev.by)) {
         // (counted over the seats people hold: a race keeps its seat numbers when a guest gives one back before the start)
         const driver = room.players.map((p) => p.seat).sort((x, y) => x - y).find((s) => !bots.includes(s));
         if (me.seat !== driver) fail(403, 'not-driver', 'Another phone is playing the bots.');
@@ -246,7 +248,7 @@ async function sendEvent(body, store, now) {
     if (bots && ev.t === 'left' && !bots.includes(me.seat)) room.bots = [...bots, me.seat];
     if (bots && ev.t === 'back') room.bots = bots.filter((s) => s !== me.seat);
     // seat, by and at are the server's word, whatever the phone sent
-    room.events.push({ ...ev, ...(ev.t === 'stroke' || ev.t === 'throw' ? { by } : {}), seat: me.seat, at: now });
+    room.events.push({ ...ev, ...(ev.t === 'stroke' || ev.t === 'throw' || ev.t === 'forfeit' ? { by } : {}), seat: me.seat, at: now });
     return { body: (r) => ({ seq: r.events.length - 1, total: r.events.length }) };
   });
   return json(200, res);

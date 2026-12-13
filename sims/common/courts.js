@@ -18,7 +18,7 @@ export const COURTS = {
     { id: 'yard', name: 'Coop\'s backyard', surface: '2 in of grass (Coop has not mowed)', pace: 'Slow',
       blurb: 'A summer afternoon on a graded lawn. The long grass drags on every ball, so hit it like you mean it. It also hides the slopes.' },
     { id: 'turf', name: 'The beach club', surface: '1/8 in turf on poured concrete', pace: 'Fast',
-      blurb: 'Night by the ocean, under the string lights. Dead level and quick: a soft stroke runs the length of the lawn, so mind the boundary.' },
+      blurb: 'Night by the ocean, under the string lights. Dead level and quick: a soft stroke runs the length of the lawn, and a 6 in concrete curb banks every ball back into play.' },
   ],
 };
 

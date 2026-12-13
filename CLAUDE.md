@@ -42,6 +42,7 @@
 - **Croquet:**
   - Nine wickets on a graded lawn. Eight colours in turn order: Blue, Red, Black, Yellow, Green, Orange, Purple, Pink.
   - Two games. **Teams** (the default): 4, 6 or 8 balls, and a bot plays every seat a person does not take. **Race**: 2 to 4 players, first to finish.
+  - A Race of exactly four is 2 v 2 doubles (`doubles` in the match state): Blue & Black against Red & Yellow, fixed from the start. A ball that hits the home stake leaves the lawn, and the first side with both balls home wins. It plays by the same shot rules as every other croquet game. Teams is never doubles.
   - Aim and power are separate steps.
   - A wicket or the far stake gives one more shot (two wickets in one shot give two).
   - Hitting another ball gives a choice of four:
@@ -51,14 +52,19 @@
     - `Play it here`: one shot from where the ball stopped.
   - Each other ball earns that once in a turn. Running a wicket does not give another go at a ball already hit.
   - Teams: everyone plays alone as far as the far stake. The order the balls hit it sets the partners: first with last, second with second to last. A ball that hits the home stake after all 14 wickets is out, whoever knocked it there. The first pair with both balls out wins. A player may hold off a stake on purpose.
-  - A ball that leaves the lawn comes back a mallet head inside the boundary.
+  - In Coop's backyard a ball that leaves the lawn comes back a mallet head inside the boundary.
   - On screen it is always "shot", "far stake" and "home stake".
   - Bots: `sims/croquet/bot.js` picks the shot (`botMove`); `AIM_ERR` and `POWER_ERR` at the top of that file set how good they are.
+  - Both lawns are 55 ft by 27 ft 6 in (half tournament size plus 10 percent: `SCALE` in `sims/croquet/course.js`).
+  - The beach club has a 6 in concrete curb instead of a boundary: balls bank off it (`CURB` in `course.js`), and the aim dots show the bank once the power is set, for a send too. No ball is ever set down in the concrete: for a send from a ball lying against the curb the aim steps round (`placeAgainst` in `shots.js`).
+  - Coop's backyard: a player playing as Brad loses his 3rd and 13th turns to what Cooper's dogs left (`dogMess` in `rules.js`). Turns are counted per player as they begin, so the shots a wicket or a hit earns never move the count. A bot playing as Brad loses them too. Online it travels as a `forfeit` event.
+  - When every ball has had a turn (`round` in the match state) a card shows the standings and the plan of the lawn for 5 seconds (`sims/croquet/summary.js`, `roundEnd` in `game.js`). Nothing is played, by a person or a bot, until it closes.
 
 ## Online play
 - A room has a 5-character code and an invite link (`?join=CODE`) and lasts 24 hours. It lives in `netlify/functions/room.mjs` with storage in Netlify Blobs; the browser side is `lib/net.js`.
 - Each move travels as aim, power and loft plus a snapshot of the result. The other phones replay it, then take that snapshot as the truth. Keep the physics deterministic, and add any new move field to the checks in `room.mjs`.
 - A croquet stroke that sends another ball also carries `k` (`foot` or `roll`) and `o` (the ball sent). The room checks both.
+- A croquet turn lost without a shot travels as `forfeit` with `after`, the lie it left. The room treats it as it treats a stroke: for a bot's ball only the driver may send it, with the bot's seat as `by`, and it is refused from a player who has left. A phone showing a lost turn of its own drops it, unsent, if the room played on meanwhile.
 - Croquet rooms carry `mode` (`teams` or `race`), `v` (the rules version, `CROQUET_VERSION` in `sims/common/version.js`) and `bots` (the seats a bot plays). Raise the version whenever the croquet match state changes shape: a phone on another version is told to reload (`old-app`), and a room from an older version is not carried on (`old-room`).
 - One phone plays every bot, the driver: the lowest seat that still holds a person. A bot's stroke keeps the bot's seat as `by`; the room refuses one from any other phone (`not-driver`).
 - Leaving a started croquet match sends `left`: the seat joins `bots`, and the phone keeps its seat marked as left. `Rejoin your match` on the home screen walks back in and sends `back`, which takes the seat off `bots`. `left` and `back` are never refused as out of date. In bocce a player leaving still ends the match.
@@ -79,9 +85,13 @@
 - Use the `player-card-art` skill. The prompts are in `docs/player-art-prompts.md`.
 - When the art changes a player's outfit, change their in-game figure to match.
 
+## Media
+- `media/intro.mp4` is the home screen's hero loop and `media/trailer.mp4` plays when a croquet match is won. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
+
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).
+- Beach club croquet spectators: `SEATS` in `sims/croquet/scene-turf.js`, built by `sims/common/crowd.js` from `GUESTS` looks (never player looks). `Figure.simplify()` brings each one down to about 9 meshes with no shadow. They react to strokes and hold still in between, so an idle lawn costs no frames.
 - Build scenery with the shared kit in `lib/scenery.js`. Its merged meshes keep each new yard to about 22 meshes on top of the players, who are most of the cost.
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
@@ -92,3 +102,6 @@
 - Croquet: the feel of the two sends and of the mallet-head placing step under a real finger.
 - Croquet: an eight-phone Teams game on the live server.
 - Croquet: leaving and coming back on real phones.
+- Croquet: 2 v 2 doubles under the four-choice shot rules, on real phones.
+- Croquet: the round card and Brad's lost turn in a Teams game with bots, on real phones.
+- Croquet: a send from a ball lying against the beach club's curb, under a real finger.

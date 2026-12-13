@@ -32,6 +32,17 @@ export class AimLine {
     this.dots.forEach((d, i) => { const s = 0.25 + i * step; d.visible = s < len; d.position.set(x + ux * s, h(x + ux * s, z + uz * s) + 0.012, z + uz * s); });
     this.end.position.set(x + ux * len, h(x + ux * len, z + uz * len) + 0.014, z + uz * len);
   }
+  /** Dots spaced evenly along a path of points on the lawn (a stroke that banks off a curb), the ring at its end. */
+  path(pts, h = () => 0, strong = false) {
+    this.group.visible = true; this.m.opacity = strong ? 0.95 : 0.5;
+    const seg = [], cum = [0];
+    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z); seg.push(d); cum.push(cum[i - 1] + d); }
+    const len = cum[cum.length - 1], step = Math.max(0.18, len / this.n);
+    const at = s => { let i = 1; while (i < cum.length - 1 && cum[i] < s) i++; const u = seg[i - 1] ? (s - cum[i - 1]) / seg[i - 1] : 0, a = pts[i - 1], b = pts[i] || a;
+      return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u }; };
+    this.dots.forEach((d, i) => { const s = 0.25 + i * step; d.visible = s < len; if (!d.visible) return; const p = at(s); d.position.set(p.x, h(p.x, p.z) + 0.012, p.z); });
+    const e = pts[pts.length - 1]; this.end.position.set(e.x, h(e.x, e.z) + 0.014, e.z);
+  }
   hide() { this.group.visible = false; }
 }
 

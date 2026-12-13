@@ -55,11 +55,12 @@ function around(world, b, o, d, deg, inLawn) {
 /**
  * For a send: the striker's ball touching the other, behind it on the line of aim. If a third ball, a wire or a stake is
  * in that spot the aim steps round to the nearest line that is free. The striker's ball may sit a few inches past the
- * boundary when the other ball lies right on it (it is brought in after the shot, like any ball off the lawn).
+ * boundary when the other ball lies right on it (it is brought in after the shot, like any ball off the lawn). Not on a
+ * lawn with a curb round it (world.walls): no ball can be set down in the concrete, so there the aim steps round as well.
  * @param {World} world @param {Ball} striker @param {Ball} other @param {number} aimDeg @returns {number} the aim used
  */
 export function placeAgainst(world, striker, other, aimDeg) {
-  return around(world, striker, other, other.r + striker.r + TOUCH, aimDeg + 180, false) - 180;
+  return around(world, striker, other, other.r + striker.r + TOUCH, aimDeg + 180, !!world.walls) - 180;
 }
 
 /**

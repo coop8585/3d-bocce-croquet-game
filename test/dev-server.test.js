@@ -15,6 +15,7 @@ for (const dir of [root, join(root, 'sub'), join(root, '.git'), join(root, 'sub'
 writeFileSync(join(root, 'index.html'), '<!doctype html><title>home</title>');
 writeFileSync(join(root, 'app.js'), 'export const a = 1;');
 writeFileSync(join(root, 'sub', 'page.html'), '<!doctype html><title>page</title>');
+writeFileSync(join(root, 'sub', 'clip.mp4'), 'a video');
 writeFileSync(join(root, 'netlify.toml'), '[build]');
 writeFileSync(join(root, '.env'), 'SECRET=1');
 writeFileSync(join(root, '.git', 'config'), '[remote]');
@@ -80,6 +81,10 @@ test('refuses a folder link that leads out of the site or into a hidden folder',
     const r = await ask(path);
     assert.equal(r.status, 403, `${path} answered ${r.status}`); assert.doesNotMatch(r.text, /secret/);
   }
+});
+
+test('serves the site\'s video clips (the home screen\'s opening shot and the croquet win)', async () => {
+  const clip = await ask('/sub/clip.mp4'); assert.equal(clip.status, 200); assert.match(clip.type, /^video\/mp4/); assert.equal(clip.text, 'a video');
 });
 
 test('refuses file kinds the site does not use', async () => {

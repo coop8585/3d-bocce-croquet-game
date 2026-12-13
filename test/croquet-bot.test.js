@@ -85,3 +85,25 @@ test('a bot that takes over in the middle of a send plays the send', () => {
   const m = botMove(s, w, 'turf', seeded(4));
   assert.equal(m.k, 'roll'); assert.equal(m.o, 3); assert.doesNotThrow(() => playMove(s, w, m));
 });
+// Doubles (a race of four): Blue has just hit the ball named, which sits 0.6 m in front of the wicket it wants.
+function doublesAfterHit(other) {
+  const s = newMatch({ count: 4 }), w = makeWorld('turf');
+  for (const p of s.players) enter(s, w, p.id);
+  s.players[0].next = 8; s.players[other].next = 3;
+  const put = (id, x, z) => { const b = w.get(id); b.x = x; b.z = z; };
+  put(other, 0, WICKETS[3].z - 0.6); put(0, 0.25, WICKETS[3].z - 0.75);
+  for (const [k, id] of [1, 2, 3].filter(i => i !== other).entries()) put(id, k ? 3 : -3, 1);
+  s.turn = 0; s.hit = [other]; s.phase = 'choose'; s.pending = { ball: other }; s.strokes = 1;
+  return { s, w };
+}
+test('in doubles a bot never sends its partner, and sends a ball of the other side that sits in front of its wicket', () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const { s, w } = doublesAfterHit(2);   // Black is Blue's partner
+    assert.equal(s.doubles, true);
+    const m = botMove(s, w, 'turf', seeded(seed));
+    assert.equal(m.k, undefined, `seed ${seed}`); assert.equal(m.o, undefined); assert.equal(s.send, null);
+  }
+  const { s, w } = doublesAfterHit(3);   // Yellow is on the other side
+  const m = botMove(s, w, 'turf', seeded(1));
+  assert.equal(m.k, 'foot'); assert.equal(m.o, 3);
+});

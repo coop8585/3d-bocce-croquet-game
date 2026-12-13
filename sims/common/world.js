@@ -26,9 +26,11 @@ export class World {
    * @param {number} [o.slide]          sliding (kinetic) friction, m/s^2: a ball set moving without spin skids at this until
    *   it has slowed to 5/7 of the speed it started the skid with, then rolls. 0 or missing: every ball rolls from the start
    * @param {number} [o.drag]           extra rolling deceleration for each m/s of speed, 1/s (long grass bends more under a fast ball)
-   * @param {{x0:number,x1:number,z0:number,z1:number,e:number,h?:number,keep?:number}|null} [o.walls]   boards round the court, h high
+   * @param {{x0:number,x1:number,z0:number,z1:number,e:number,h?:number,keep?:number,reskid?:boolean}|null} [o.walls]   boards round the court, h high
    *   (a ball flying over them leaves the court for good: it is marked out and the boards no longer touch it); e is the share of
-   *   the speed INTO a board that comes back, keep the share of the speed ALONG it that survives the bank (0.8 unless given)
+   *   the speed INTO a board that comes back, keep the share of the speed ALONG it that survives the bank (0.8 unless given).
+   *   reskid: a rolling ball that banks comes off still spinning toward the board, so it skids again (on a surface with
+   *   sliding friction) until it rolls cleanly; off unless asked for, so the bocce courts play as they always have
    * @param {{id:string,x:number,z:number,r:number,e:number,h?:number}[]} [o.posts] upright wires and stakes
    * @param {{id:string,x:number,z:number,nx:number,nz:number,half:number}[]} [o.gates] lines a ball can run through
    * @param {number} [o.restitution]    ball on ball
@@ -114,11 +116,12 @@ export class World {
         b.out = true; ev.push({ type: 'out', ball: b.id, t: this.time });   // over the boards
       }
       if (w && !b.out) {
-        const keep = w.keep ?? 0.8;
-        if (b.x - b.r < w.x0 && b.vx < 0) { b.x = w.x0 + b.r; b.vx *= -w.e; b.vz *= keep; ev.push({ type: 'wall', ball: b.id, side: 'x0', t: this.time }); }
-        if (b.x + b.r > w.x1 && b.vx > 0) { b.x = w.x1 - b.r; b.vx *= -w.e; b.vz *= keep; ev.push({ type: 'wall', ball: b.id, side: 'x1', t: this.time }); }
-        if (b.z - b.r < w.z0 && b.vz < 0) { b.z = w.z0 + b.r; b.vz *= -w.e; b.vx *= keep; ev.push({ type: 'wall', ball: b.id, side: 'z0', t: this.time }); }
-        if (b.z + b.r > w.z1 && b.vz > 0) { b.z = w.z1 - b.r; b.vz *= -w.e; b.vx *= keep; ev.push({ type: 'wall', ball: b.id, side: 'z1', t: this.time }); }
+        const keep = w.keep ?? 0.8, n0 = ev.length;
+        if (b.x - b.r < w.x0 && b.vx < 0) { ev.push({ type: 'wall', ball: b.id, side: 'x0', speed: -b.vx, t: this.time }); b.x = w.x0 + b.r; b.vx *= -w.e; b.vz *= keep; }
+        if (b.x + b.r > w.x1 && b.vx > 0) { ev.push({ type: 'wall', ball: b.id, side: 'x1', speed: b.vx, t: this.time }); b.x = w.x1 - b.r; b.vx *= -w.e; b.vz *= keep; }
+        if (b.z - b.r < w.z0 && b.vz < 0) { ev.push({ type: 'wall', ball: b.id, side: 'z0', speed: -b.vz, t: this.time }); b.z = w.z0 + b.r; b.vz *= -w.e; b.vx *= keep; }
+        if (b.z + b.r > w.z1 && b.vz > 0) { ev.push({ type: 'wall', ball: b.id, side: 'z1', speed: b.vz, t: this.time }); b.z = w.z1 - b.r; b.vz *= -w.e; b.vx *= keep; }
+        if (w.reskid && ev.length > n0 && !b.air) this.skid(b);
       }
     }
     // ball on ball

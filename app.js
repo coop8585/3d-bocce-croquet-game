@@ -9,6 +9,7 @@ import { createCroquet } from './sims/croquet/game.js';
 import { COLORS } from './sims/croquet/course.js';
 import { COURTS, cleanCourt, courtOf } from './sims/common/courts.js';
 import { CROQUET_VERSION } from './sims/common/version.js';
+import { heroStyle } from './lib/portraits.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -18,7 +19,8 @@ const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k));
 export const CREDITS = { author: 'Matthew Norris', contributors: ['Coop Da Scoop', 'MegaWattMatt'] };
 const GAMES = {
   bocce: { name: 'Bocce', blurb: 'Roll closest to the pallino. First to 11.', local: [2, 4], sizeLabel: n => (n === 2 ? '1 v 1' : '2 v 2') },
-  croquet: { name: 'Croquet', blurb: 'Nine wickets, partners set at the far stake. Bots fill the empty seats.', local: [1, 2, 3, 4], sizeLabel: n => `${n} player${n === 1 ? '' : 's'}` },
+  // a Race of four is 2 v 2 doubles; in Teams the number is how many people share the phone (bots take the other balls)
+  croquet: { name: 'Croquet', blurb: 'Nine wickets, partners set at the far stake. Bots fill the empty seats.', local: [1, 2, 3, 4], sizeLabel: (n, teams) => (n === 4 && !teams ? '2 v 2 doubles' : `${n} player${n === 1 ? '' : 's'}`) },
 };
 const DEFAULT_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4', 'Player 5', 'Player 6', 'Player 7', 'Player 8'];
 const TEAM_BALLS = [4, 6, 8];   // croquet Teams: how many balls a match can have
@@ -93,6 +95,21 @@ function courtPicker(game) {
   }
   return box;
 }
+/**
+ * The home screen's opening shot: the six players lined up on the beach club lawn, a 4 s loop. Muted, inline and looping so
+ * it can start on its own; a phone that will not autoplay (iPhone Low Power Mode, reduced motion) shows its first frame.
+ * Built once and kept, so redrawing the home screen does not restart it.
+ */
+let heroVid = null;
+function heroVideo() {
+  if (heroVid) return heroVid;
+  const v = /** @type {HTMLVideoElement} */ (el('video', 'hero-vid'));
+  v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto';
+  v.poster = 'media/intro.jpg'; v.width = 1280; v.height = 720; v.setAttribute('aria-label', 'The six players lined up on the beach club lawn at night');
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!still) { v.autoplay = true; v.src = 'media/intro.mp4'; const p = v.play(); if (p && p.catch) p.catch(() => { /* no autoplay here: the poster stays */ }); }
+  heroVid = v; return v;
+}
 const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(on)); return b; };
 
 function renderHome() {
@@ -107,8 +124,7 @@ function renderHome() {
     const hero = el('section', 'hero'), copy = el('div', 'hero-copy');
     const h1 = el('h1'); h1.append('Bocce and croquet with friends, wherever they are.'); copy.append(h1);
     copy.append(el('p', 'lede', 'Everyone plays from their own phone. Start a game, text the link, and take your turns from the couch, the porch or three states away.'));
-    const pic = el('img', 'hero-pic'); pic.src = `art/players/${setup.players[0].look}-hero.webp`; pic.alt = ''; pic.width = 600; pic.height = 800;
-    hero.append(copy, pic); home.append(hero);
+    hero.append(copy, heroVideo()); home.append(hero);
 
     const you = el('section', 'block'); you.append(el('h2', null, 'You'));
     const card = el('div', 'player'); card.append(nameInput(setup.players[0], 'Your name', 'Your name'), lookPicker(setup.players[0], 'Your player', renderHome)); you.append(card); home.append(you);
@@ -139,7 +155,7 @@ function renderHome() {
           const balls = el('div', 'seg'); balls.setAttribute('role', 'radiogroup'); balls.setAttribute('aria-label', 'How many balls');
           for (const n of TEAM_BALLS) balls.append(radio(btn(null, `${n} balls`, () => { setup.balls = n; save(); renderHome(); }), n === setup.balls));
           gs.append(balls, el('p', 'muted', 'Bots fill every seat a friend does not take.'));
-        } else gs.append(el('p', 'muted', 'Two to four players. Start once everyone you invited has joined.'));
+        } else gs.append(el('p', 'muted', 'Two to four players; four play doubles, Blue & Black against Red & Yellow. Start once everyone you invited has joined.'));
       }
       home.append(gs);
 
@@ -153,7 +169,7 @@ function renderHome() {
       const d = el('details', 'block same'); d.open = setup.sharing; d.ontoggle = () => { if (setup.sharing !== d.open) { setup.sharing = d.open; save(); } };
       d.append(el('summary', null, 'All in the same place? Share this phone'));
       const n = localCount(), seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'How many players');
-      for (const c of localSizes()) seg.append(radio(btn(null, g.sizeLabel(c), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
+      for (const c of localSizes()) seg.append(radio(btn(null, g.sizeLabel(c, teamsPicked()), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
       d.append(seg);
       const list = el('div', 'players');
       for (let i = 1; i < n; i++) {
@@ -300,10 +316,10 @@ function comeBack(o = online, event = null, tries = 0) {
 
 // ---------------------------------------------------------------- the on-court HUD
 const ui = { turn: $('#turn'), score: $('#score'), hint: $('#hint'), toast: $('#toast'), actions: $('#actions'), power: $('#power'), powerFill: $('#power i'), powerLoft: $('#power b'), powerText: $('#power span'),
-  banner: $('#banner'), drawer: $('#drawer'), drawerBody: $('#drawer-body'), more: $('#btn-more'), map: $('#map'), mapBtn: $('#btn-map') };
+  banner: $('#banner'), summary: $('#summary'), pop: $('#pop'), bumper: $('#bumper'), drawer: $('#drawer'), drawerBody: $('#drawer-body'), more: $('#btn-more'), map: $('#map'), mapBtn: $('#btn-map') };
 const data = { howTo: [], stats: [], log: [], mapDraw: null, mapOn: false, sub: '' };
 const TITLE = document.title;
-let toastTimer = 0, holdTimer = 0, drawerOpen = null;
+let toastTimer = 0, holdTimer = 0, drawerOpen = null, popTimer = 0, bumperGen = 0;
 const typing = e => e.target instanceof HTMLElement && !!e.target.closest('button,input,summary');
 
 const hud = {
@@ -357,11 +373,49 @@ const hud = {
     // once someone has left an online match that is the one thing to say, whatever the game asks for
     if (gone) b = { title: `${gone} left the match`, lines: ['The match cannot go on without them.'], actions: [{ label: 'Back to the start', primary: true, onClick: () => leaveRoom() }] };
     ui.banner.hidden = !b; ui.banner.textContent = ''; if (!b) return;
-    closeDrawer();
+    closeDrawer(); summaryShut();
     const box = el('div', 'banner-box'); box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-label', b.title);
     box.append(el('h2', null, b.title)); for (const l of b.lines || []) box.append(el('p', null, l));
     const row = el('div', 'banner-actions'); for (const a of b.actions || []) row.append(btn(a.primary ? 'cta' : 'act', a.label, a.onClick));
     box.append(row); ui.banner.append(box); const f = $('button', box); if (f) f.focus({ preventScroll: true });
+  },
+  /**
+   * A card over the play at the end of a frame or a round. spec:
+   *   kicker, title, sub: the headline ("Frame 2 complete", "Brad wins the frame! +2 pts", "2 balls closest to the pallino")
+   *   accent: the colour of the side it is about, a glow round the card
+   *   art: [{ look, name }], one or two framed portraits, with ribbon: the gold label across them ("Frame winner")
+   *   rows: [{ name, color, value, note }], the score block; foot: a small line under it ("First to 11 wins")
+   *   canvas: { draw(ctx, w, h), label, fromMap }: a picture drawn at the card's size (the croquet plan); fromMap: it grows out of the corner map
+   *   seconds (default 5): the card goes by itself after that, or on Continue, Enter or Escape
+   *   sticky: no countdown, and actions: [{ label, primary, onClick }] in place of Continue (the match won)
+   *   onDone(): called exactly once, when the countdown runs out or Continue is pressed.
+   * hud.summary(null) takes the card down without calling onDone. Someone leaving an online match (hud.banner) always wins over it.
+   * Returns { redraw() } to draw the canvas again (art that has just loaded), or null when nothing was shown.
+   */
+  summary(spec) { if (!spec) { summaryShut(); return null; } return summaryOpen(spec); },
+  /** A card that drops in over the play for a moment: { icon, title, line, seconds }. null takes it down. */
+  pop(p) {
+    clearTimeout(popTimer); ui.pop.textContent = ''; ui.pop.classList.remove('out'); ui.pop.hidden = !p; if (!p) return;
+    ui.pop.append(el('i', 'pop-icon', p.icon || ''), el('b', null, p.title), el('span', null, p.line || ''));
+    ui.pop.firstElementChild.setAttribute('aria-hidden', 'true');
+    popTimer = setTimeout(() => { ui.pop.classList.add('out'); popTimer = setTimeout(() => { ui.pop.hidden = true; }, 320); }, (p.seconds || 3.5) * 1000);
+  },
+  /**
+   * A short clip over the whole play (the croquet win): { src, poster, label, onDone }. Muted so it can start on its own;
+   * a tap on the sound button turns the sound on, Skip or the end of the clip closes it. If the phone will not play it
+   * (iPhone Low Power Mode) the poster shows for a moment instead. onDone is called once. null takes it down quietly.
+   */
+  bumper(b) {
+    const gen = ++bumperGen; ui.bumper.textContent = ''; ui.bumper.hidden = !b;
+    if (!b) return;
+    const finish = () => { if (gen !== bumperGen) return; bumperGen++; ui.bumper.hidden = true; ui.bumper.textContent = ''; if (b.onDone) b.onDone(); };
+    const v = /** @type {HTMLVideoElement} */ (el('video')); v.src = b.src; v.poster = b.poster || ''; v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+    v.setAttribute('aria-label', b.label || 'Video'); v.onended = finish;
+    const skip = btn('bumper-skip', 'Skip', finish), sound = btn('bumper-sound', '\u{1F507}', () => { v.muted = !v.muted; sound.textContent = v.muted ? '\u{1F507}' : '\u{1F50A}'; });
+    sound.setAttribute('aria-label', 'Sound on or off');
+    ui.bumper.append(v, sound, skip); closeDrawer();
+    const p = v.play(); if (p && p.catch) p.catch(() => setTimeout(finish, 1800));
+    setTimeout(finish, 9000);   // whatever happens, the match never waits on the clip
   },
   /** It is this phone's turn: say so even if the player has looked away. */
   attention(text) {
@@ -376,7 +430,7 @@ const hud = {
   drag(h) {
     let on = null;
     const at = e => ({ dx: (e.clientX - on.x) / host.clientWidth, dy: (e.clientY - on.y) / host.clientHeight, px: e.clientX - on.x, py: e.clientY - on.y, w: host.clientWidth, h: host.clientHeight });
-    const key = e => { if (!h.onKey || !h.enabled() || drawerOpen || !ui.banner.hidden || typing(e)) return; if (h.onKey(e.key)) e.preventDefault(); };
+    const key = e => { if (!h.onKey || !h.enabled() || drawerOpen || !ui.banner.hidden || !ui.summary.hidden || typing(e)) return; if (h.onKey(e.key)) e.preventDefault(); };
     const down = e => { if (on || drawerOpen || !h.enabled() || (e.pointerType === 'mouse' && e.button !== 0)) return; on = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { host.setPointerCapture(e.pointerId); } catch { /* not capturable */ } if (h.onStart) h.onStart(); e.preventDefault(); };
     const move = e => { if (!on || e.pointerId !== on.id) return; h.onMove(at(e)); e.preventDefault(); };
     const up = e => { if (!on || e.pointerId !== on.id) return; const d = at(e); on = null; try { host.releasePointerCapture(e.pointerId); } catch { /* already released */ } h.onEnd(d, e.type === 'pointerup'); };
@@ -399,6 +453,120 @@ const hud = {
   },
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = TITLE; });
+
+// ---- the summary card (hud.summary): dark glass, gold trim, the leading side's colour glowing round it ----
+const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+/** @type {{card: HTMLElement, spec: any, done: boolean, timer: any, tick: any, ro: any, draw: (() => void)|null}|null} the card up now */
+let sum = null;
+/** The glow is the side's colour, lifted when that is near black (Black in croquet) so it still shows. */
+function glowOf(c) {
+  const m = /^#([0-9a-f]{6})$/i.exec(c || ''); if (!m) return '#ffd23c';
+  const n = parseInt(m[1], 16), lum = (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum < 0.15 ? '#c9cbd6' : c;
+}
+/** The transform that puts the card where the corner map is (null when the map is not on screen). */
+function onMap(card) {
+  const m = ui.map; if (m.hidden || !m.clientWidth) return null;
+  const a = m.getBoundingClientRect(), b = card.getBoundingClientRect(); if (!b.width || !b.height) return null;
+  return `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`;
+}
+function summaryOpen(spec) {
+  summaryShut();
+  if (gone) return null;   // the banner saying who left is the one thing on screen
+  closeDrawer(); clearTimeout(toastTimer); ui.toast.hidden = true;   // the card says it all; a toast would show through the glass
+  const box = ui.summary, card = el('section', 'sum-card'), motion = !reduceMotion() && !!card.animate;
+  for (const a of box.getAnimations ? box.getAnimations() : []) a.cancel();
+  box.textContent = ''; box.className = `summary${spec.canvas || spec.sticky ? ' sum-centre' : ''}`; box.hidden = false; ui.map.style.visibility = '';
+  card.setAttribute('role', 'dialog'); card.setAttribute('aria-labelledby', 'sum-title');
+  card.style.setProperty('--accent', glowOf(spec.accent));
+  if (spec.canvas) card.classList.add('sum-map');
+  if (spec.sticky) card.classList.add('sum-sticky');
+  if (spec.canvas || (spec.art && spec.art.length)) card.classList.add('sum-pic');
+  const head = el('header', 'sum-head');
+  if (spec.kicker) head.append(el('p', 'sum-kicker', spec.kicker));
+  const h = el('h2', 'sum-title', spec.title); h.id = 'sum-title'; head.append(h);
+  if (spec.sub) { const p = el('p', 'sum-sub', spec.sub); p.id = 'sum-sub'; card.setAttribute('aria-describedby', 'sum-sub'); head.append(p); }
+  card.append(head);
+  if (spec.art && spec.art.length) {
+    const art = el('figure', 'sum-art'), frames = el('div', 'sum-frames');
+    for (const a of spec.art.slice(0, 2)) {
+      const f = el('div', 'sum-frame'), im = el('img'); im.src = `art/players/${a.look}-hero.webp`; im.alt = a.name || ''; im.width = 600; im.height = 800; im.decoding = 'async';
+      Object.assign(im.style, heroStyle(a.look)); f.append(im); frames.append(f);
+    }
+    art.append(frames); if (spec.ribbon) art.append(el('figcaption', 'sum-ribbon', spec.ribbon)); card.append(art);
+  }
+  let plan = null, cv = null;
+  if (spec.canvas) { plan = el('div', 'sum-plan'); cv = el('canvas'); cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', spec.canvas.label || 'Map'); plan.append(cv); card.append(plan); }
+  if (spec.rows && spec.rows.length) {
+    const rows = el('div', spec.rows.length > 2 ? 'sum-rows sum-rows-2' : 'sum-rows');
+    for (const r of spec.rows) {
+      const row = el('div', 'sum-row'), d = el('span', 'dot'), who = el('span', 'sum-who'); d.style.background = r.color;
+      who.append(el('b', null, r.name)); if (r.note) who.append(el('small', null, r.note));
+      row.append(d, who, el('strong', null, String(r.value))); rows.append(row);
+    }
+    card.append(rows);
+  }
+  if (spec.foot) card.append(el('p', 'sum-foot', spec.foot));
+  const act = el('footer', 'sum-actions');
+  /** @type {any} */ const s = { card, spec, done: false, timer: 0, tick: 0, ro: null, draw: null };
+  if (spec.sticky) for (const a of spec.actions || []) act.append(btn(a.primary ? 'cta' : 'act', a.label, a.onClick));
+  else {
+    const secs = Math.max(1, spec.seconds ?? 5), end = performance.now() + secs * 1000;
+    const ring = el('div', 'sum-count'); ring.setAttribute('aria-hidden', 'true'); ring.style.setProperty('--secs', `${secs}s`);
+    ring.innerHTML = '<svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5"/><circle class="sum-left" cx="18" cy="18" r="15.5" pathLength="100"/></svg>';
+    const num = el('b', null, String(secs)); ring.append(num);
+    act.append(ring, btn('cta sum-go', 'Continue', () => summaryFinish(s)));
+    s.tick = setInterval(() => { num.textContent = String(Math.max(0, Math.ceil((end - performance.now()) / 1000))); }, 200);
+    s.timer = setTimeout(() => summaryFinish(s), secs * 1000);
+  }
+  card.append(act); box.append(card); sum = s;
+  if (cv) {
+    s.draw = () => {
+      const w = cv.clientWidth, hh = cv.clientHeight, r = window.devicePixelRatio || 1; if (!w || !hh) return;
+      if (cv.width !== Math.round(w * r) || cv.height !== Math.round(hh * r)) { cv.width = Math.round(w * r); cv.height = Math.round(hh * r); }
+      const g = cv.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, hh); spec.canvas.draw(g, w, hh);
+    };
+    s.draw();
+    if (window.ResizeObserver) { s.ro = new ResizeObserver(() => s.draw()); s.ro.observe(plan); }
+  }
+  if (motion) {
+    box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+    const from = spec.canvas && spec.canvas.fromMap ? onMap(card) : null;
+    if (from) { // the map grows out of the corner to the middle of the screen
+      ui.map.style.visibility = 'hidden';
+      card.animate([{ transform: from, opacity: 0.75 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      for (const c of card.children) if (c !== plan) c.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: 420 });
+    } else card.animate([{ opacity: 0, transform: 'translateY(-14px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+  const f = card.querySelector('.sum-go') || card.querySelector('.cta') || card.querySelector('button');
+  if (f instanceof HTMLElement) f.focus({ preventScroll: true });
+  return { redraw() { if (sum === s && s.draw) s.draw(); } };
+}
+/** Continue (or the countdown): close the card and tell the game, once. */
+function summaryFinish(s) {
+  if (s.done) return;
+  s.done = true; summaryClose(s, true);
+  if (s.spec.onDone) s.spec.onDone();
+}
+/** Take the card down now, without telling the game (hud.summary(null)). A card already on its way out finishes its exit. */
+function summaryShut() { if (sum && !sum.done) { sum.done = true; summaryClose(sum, false); } }
+function summaryClose(s, animate) {
+  clearTimeout(s.timer); clearInterval(s.tick); if (s.ro) s.ro.disconnect();
+  const box = ui.summary, card = s.card;
+  const finish = () => { if (sum !== s) return; sum = null; box.hidden = true; box.textContent = ''; ui.map.style.visibility = ''; };
+  if (!animate || reduceMotion() || !card.animate) { finish(); return; }
+  card.style.pointerEvents = 'none';
+  const to = s.spec.canvas && s.spec.canvas.fromMap ? onMap(card) : null, dur = to ? 340 : 200;   // back down into the corner map
+  const an = card.animate([{ transform: 'none', opacity: 1 }, { transform: to || 'translateY(-10px) scale(.97)', opacity: to ? 0.7 : 0 }], { duration: dur, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'forwards' });
+  if (to) for (const c of card.children) if (!c.classList.contains('sum-plan')) c.animate([{ opacity: 1 }, { opacity: 0, offset: 0.4 }, { opacity: 0 }], { duration: dur, fill: 'forwards' });
+  box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur, fill: 'forwards' });
+  an.onfinish = finish; setTimeout(finish, dur + 300);   // and if the animation never reports back (a hidden tab), anyway
+}
+document.addEventListener('keydown', e => {
+  if (!sum || sum.done || sum.spec.sticky || (e.key !== 'Escape' && e.key !== 'Enter')) return;
+  if (e.key === 'Enter' && e.target instanceof HTMLElement && e.target.closest('button') && sum.card.contains(e.target)) return;   // the button's own click
+  e.preventDefault(); e.stopImmediatePropagation(); summaryFinish(sum);
+});
 
 // ---- the drawer: everything secondary is one tap away and hidden until asked for ----
 function openDrawer(kind) {
@@ -439,12 +607,17 @@ function begin(kind, players, net, court, more = {}) {
   home.hidden = true; play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   if (!stage) stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
   stage.show(); stage.resize();
-  data.log = []; data.stats = []; hud.banner(null); hud.map(null); closeDrawer(); ui.toast.hidden = true;
+  data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
   const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court) };
   game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [] });
   window.__game = game; window.__stage = stage;   // test hooks
   if (location.hash !== '#play') history.pushState(null, '', '#play');
 }
+/**
+ * Test hook: start a match on this phone without the home screen, e.g. __play('croquet', [{ name: 'Ann', look: 'polo' }, { name: 'Brad', look: 'brad' }], 'yard').
+ * more, for croquet: { mode: 'teams', bots: [1, 3] } (a race with no bots without it).
+ */
+window.__play = (kind, players, court, more) => { if (game) { game.dispose(); game = null; } begin(kind, players, null, court, more); };
 function startLocal() {
   const n = localCount(), people = setup.players.slice(0, n).map((p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: p.look }));
   if (!teamsPicked()) return begin(setup.game, people, null, setup.court[setup.game], { mode: 'race' });
@@ -472,7 +645,7 @@ function startOnline() {
 }
 function quit() {
   if (game) { game.dispose(); game = null; window.__game = null; }
-  hud.actions([]); hud.power(null); hud.hint(''); hud.turn(null); closeDrawer(); document.title = TITLE;
+  hud.actions([]); hud.power(null); hud.hint(''); hud.turn(null); hud.summary(null); hud.pop(null); hud.bumper(null); closeDrawer(); document.title = TITLE;
   play.hidden = true; home.hidden = false; document.documentElement.classList.remove('playing');
   if (location.hash === '#play') history.replaceState(null, '', location.pathname + location.search);
   renderHome();

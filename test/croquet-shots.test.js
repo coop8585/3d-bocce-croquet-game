@@ -83,7 +83,7 @@ test('placeMalletHead at the boundary, on a third ball, or on a wire ends up ins
   for (const p of w3.posts) assert.ok(apart(s3, p) >= R + p.r, `on ${p.id}`);
 });
 test('advance rolls the world on, and stops a ball that is 2.5 m past the boundary', () => {
-  const w = makeWorld('turf'), b = w.add(0, LAWN.half - 0.5, 8, R, MASS);
+  const w = makeWorld('yard'), b = w.add(0, LAWN.half - 0.5, 8, R, MASS);   // the backyard: the beach club's curb keeps every ball in
   w.strike(b, 6, 0);
   assert.equal(advance(w, 30), true); assert.ok(b.x > LAWN.half - 0.5);
   while (advance(w, 300));
@@ -106,11 +106,23 @@ test('playMove scores through the rules: a straight ball from the start runs wic
   assert.equal(r.result.wickets, 1); assert.equal(s.players[0].next, 1); assert.deepEqual(r.moved, []); assert.equal(w.moving, false);
 });
 test('playMove brings a ball in, and takes a ball that went out off the lawn', () => {
-  const s = newMatch({ count: 2 }), w = makeWorld('turf'); enter(s, w, 0); enter(s, w, 1);
+  const s = newMatch({ count: 2 }), w = makeWorld('yard'); enter(s, w, 0); enter(s, w, 1);
   const b = w.get(0); b.x = LAWN.half - 1; b.z = 8;
   const r = playMove(s, w, { by: 0, a: 90, p: 1, from: { x: b.x, z: b.z } });   // a full swing straight off the side
   assert.deepEqual(r.moved, [0]); assert.ok(near(b.x, LAWN.half - MALLET_HEAD));
+  // the same swing on the beach club banks off the curb: nothing leaves the lawn, so nothing is brought in
+  const s2 = newMatch({ count: 1 }), w2 = makeWorld('turf'); enter(s2, w2, 0);
+  const b2 = w2.get(0); b2.x = LAWN.half - 1; b2.z = 8;
+  const r2 = playMove(s2, w2, { by: 0, a: 90, p: 1, from: { x: b2.x, z: b2.z } });
+  assert.deepEqual(r2.moved, []); assert.ok(Math.abs(b2.x) <= LAWN.half - R + 1e-9); assert.ok(w2.events.some(e => e.type === 'wall'), 'it banked');
   s.players[1].next = 15; const o = w.get(1); o.x = 0; o.z = 2;   // ball 1 lies up the lawn from the home stake, which is all it has left
   const t = playMove(s, w, { by: 1, a: 180, p: 0.5, from: { x: 0, z: 2 } });
   assert.deepEqual(t.result.out, [1]); assert.equal(w.get(1), undefined); assert.deepEqual(s.winner, [1]);
+});
+test('placeAgainst on the curbed lawn never sets the striker\'s ball down in the concrete; in the backyard it may sit just past the boundary', () => {
+  const w = makeWorld('turf'), a = w.add(0, 0, 3, R, MASS), b = w.add(1, LAWN.half - R, 10, R, MASS);   // the other ball lies against the curb
+  const used = placeAgainst(w, a, b, -90);   // sent straight off the curb, the striker's ball would be inside it
+  assert.notEqual(used, -90); assert.ok(Math.abs(a.x) <= LAWN.half - R + 1e-12 && a.z >= R && a.z <= LAWN.len - R, 'inside the curb'); assert.ok(near(apart(a, b), 2 * R + 0.0005));
+  const y = makeWorld('yard'), ya = y.add(0, 0, 3, R, MASS), yb = y.add(1, LAWN.half - R, 10, R, MASS);
+  assert.equal(placeAgainst(y, ya, yb, -90), -90); assert.ok(ya.x > LAWN.half, 'no curb: just past the boundary, and brought in after the shot');
 });

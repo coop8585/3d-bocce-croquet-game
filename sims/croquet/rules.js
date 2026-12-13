@@ -15,20 +15,29 @@
 // A ball knocked through its next wicket or into its next stake by anyone gets the credit; its owner gets no shot for it.
 //
 // Two games (mode):
-//   race   every player for themselves; the first ball to hit the home stake after every wicket wins.
+//   race   every player for themselves; the first ball to hit the home stake after every wicket wins. With four players a
+//          race is doubles: Blue and Black against Red and Yellow, fixed from the start (SIDES). Hitting the home stake puts
+//          a ball out, and a side wins when both its balls are out.
 //   teams  4, 6 or 8 balls. Everyone plays alone to the far stake; the order they hit it pairs them, first with last,
 //          second with second-to-last. Hitting the home stake puts a ball out. A pair wins when both are out.
+// A round is once through the order of play (round counts them, for the card at the end of each).
 import { SEQ, COLORS } from './course.js';
 
 export const OPTIONS = ['foot', 'roll', 'mallet', 'lie'];
 const FAR = SEQ.findIndex(t => t.type === 'stake' && t.post === 'turn');
 
 export function newMatch({ names = [], count = names.length || 2, mode = 'race' } = {}) {
-  const n = Math.min(COLORS.length, Math.max(1, count));
-  return { mode: mode === 'teams' ? 'teams' : 'race',
-    players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false, rank: null })),
-    turn: 0, strokes: 1, hit: [], phase: 'stroke', pending: null, send: null, order: [], winner: null, turns: 1, strokesPlayed: 0 };
+  const n = Math.min(COLORS.length, Math.max(1, count)), m = mode === 'teams' ? 'teams' : 'race';
+  return { mode: m,
+    players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false, rank: null, turnsBegun: i === 0 ? 1 : 0 })),
+    turn: 0, strokes: 1, hit: [], phase: 'stroke', pending: null, send: null, order: [], winner: null, turns: 1, strokesPlayed: 0,
+    doubles: m === 'race' && n === 4, round: 1, winSide: null, turnStrokes: 0 };
 }
+// Doubles (a race of four): Blue and Black against Red and Yellow. A side wins when both its balls are out; a ball that
+// gets home first is out of play and its player's turns are skipped.
+export const SIDES = [[0, 2], [1, 3]];
+export const sideOf = (s, id) => (s.doubles ? id % 2 : null);
+export const sideName = (s, side) => SIDES[side].map(i => COLORS[i].name).join(' & ');
 export const target = (s, id = s.turn) => SEQ[s.players[id].next] || null;
 /** "Wicket 3", "Far stake", "Home stake". */
 export function targetName(s, id = s.turn) {
@@ -45,8 +54,12 @@ function places(s) {
   if (left.length === 1 && n > 1) at[n - 1] = left[0].id;
   return at;
 }
-/** This ball's partner, once that is certain (teams only): the ball in the mirror place at the far stake. */
+/**
+ * This ball's partner. Doubles: the other ball of its side, from the start. Teams: the ball in the mirror place at the far
+ * stake, once that is certain. A race of two or three: nobody.
+ */
 export function partnerOf(s, id) {
+  if (s.doubles) return SIDES[sideOf(s, id)].find(k => k !== id) ?? null;
   if (s.mode !== 'teams') return null;
   const at = places(s), k = at.indexOf(id);
   if (k < 0) return null;
@@ -60,11 +73,22 @@ export function teams(s) {
   for (let k = 0; k < n / 2; k++) { const a = at[k], b = at[n - 1 - k]; if (a !== undefined && b !== undefined && a !== b) out.push([a, b]); }
   return out;
 }
-/** The winner once ball id has gone out: that ball in a race; in teams its pair, if the partner is out too. */
+/** The winner once ball id has gone out: that ball in a race; in doubles its side and in teams its pair, if the partner is out too. */
 function winnerWith(s, id) {
-  if (s.mode !== 'teams') return [id];
-  const pair = teams(s).find(t => t.includes(id));
-  return pair && pair.every(k => s.players[k].finished) ? pair : null;
+  if (s.mode !== 'teams' && !s.doubles) return [id];
+  const pair = s.doubles ? SIDES[sideOf(s, id)] : teams(s).find(t => t.includes(id));
+  return pair && pair.every(k => s.players[k].finished) ? [...pair] : null;
+}
+/**
+ * The wickets-run table, best first (ties keep their order). Doubles: the two sides. Teams: the pairs, once every one of
+ * them is certain. Otherwise every player alone.
+ */
+export function standings(s) {
+  const pairs = s.doubles ? SIDES : teams(s), sided = s.doubles || (pairs.length > 0 && pairs.length * 2 === s.players.length);
+  const rows = sided
+    ? pairs.map((ids, side) => ({ side, ids: [...ids], name: ids.map(i => COLORS[i].name).join(' & '), wickets: ids.reduce((a, i) => a + wicketsRun(s.players[i]), 0), home: ids.filter(i => s.players[i].finished).length }))
+    : s.players.map(p => ({ side: null, ids: [p.id], name: p.name, wickets: wicketsRun(p), home: p.finished ? 1 : 0 }));
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => b.r.wickets - a.r.wickets || a.i - b.i).map(x => x.r);
 }
 
 /**
@@ -78,7 +102,7 @@ export function resolveStroke(s, events) {
   const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0 };
   // In a send the two balls start in contact, so touching that ball again is not a new hit.
   const sent = s.send ? s.send.ball : null;
-  s.strokesPlayed += 1; s.send = null;
+  s.strokesPlayed += 1; s.turnStrokes = (s.turnStrokes ?? 0) + 1; s.send = null;
   for (const e of events) {
     if (e.type === 'gate' || e.type === 'post') {
       const q = s.players[e.ball], t = q && SEQ[q.next]; if (!q || !t || q.finished) continue;
@@ -87,10 +111,14 @@ export function resolveStroke(s, events) {
       if (q.id === me && out.hit !== null) continue;   // once the striker's ball has hit another, nothing it does later in the shot counts
       if (q.next === FAR) { q.rank = s.order.length; s.order.push(q.id); out.ranked.push(q.id); }
       q.next += 1;
-      if (q.next >= SEQ.length) { q.finished = true; out.out.push(q.id); if (s.winner === null) s.winner = winnerWith(s, q.id); }
+      if (q.next >= SEQ.length) {
+        q.finished = true; out.out.push(q.id);
+        if (s.winner === null) { s.winner = winnerWith(s, q.id); if (s.winner !== null && s.doubles) s.winSide = sideOf(s, q.id); }
+      }
       if (q.id === me) { if (e.type === 'gate') out.wickets += 1; else out.stake = t.post; }
       else out.others.push(q.id);
     } else if (e.type === 'hit') {
+      if (s.players[me].finished) continue;   // the striker's ball is out and gone: it cannot hit anything
       const other = e.a === me ? e.b : e.b === me ? e.a : null;
       if (other === null || other === sent || out.hit !== null || s.hit.includes(other) || !s.players[other] || s.players[other].finished) continue;
       out.hit = other; s.hit.push(other);
@@ -120,6 +148,29 @@ export function chooseAfterHit(s, option) {
 export function endTurn(s) {
   let k = s.turn;
   for (let i = 0; i < s.players.length; i++) { k = (k + 1) % s.players.length; if (!s.players[k].finished) break; }
+  if (k <= s.turn) s.round = (s.round ?? 1) + 1;   // the order wrapped
   s.turn = k; s.strokes = 1; s.hit = []; s.phase = 'stroke'; s.pending = null; s.send = null; s.turns += 1;
+  s.turnStrokes = 0; s.players[k].turnsBegun = (s.players[k].turnsBegun ?? 0) + 1;
   return s;
+}
+
+// ---- Brad and Cooper's dogs ----
+// In Coop's backyard, a player playing as Brad steps in what Cooper's dogs left on his 3rd turn, and again on his 13th if
+// the match lasts that long. He goes off to clean his shoe and the turn is lost: no shot, play passes on. Turns are
+// counted per player when they BEGIN (endTurn), so the shots inside a turn (wickets, the far stake, hits and the choice
+// after them) never move the count, and a turn skipped because the ball is out is not one of his.
+export const DOG_TURNS = [3, 13];
+/**
+ * Is the player about to play Brad, in Coop's backyard, at the very start of his 3rd or 13th turn?
+ * looks: each player's look id, by player id; court: the court id.
+ */
+export function dogMess(s, looks, court) {
+  if (court !== 'yard' || s.phase !== 'stroke' || s.winner !== null || (s.turnStrokes ?? 0) > 0) return false;
+  const p = s.players[s.turn];
+  return looks[s.turn] === 'brad' && !p.finished && DOG_TURNS.includes(p.turnsBegun ?? 0);
+}
+/** Brad loses the turn: no shot is played, and the next player in the order is up. */
+export function forfeitTurn(s) {
+  if (s.phase !== 'stroke' || (s.turnStrokes ?? 0) > 0) throw new Error('a turn can only be lost before its first shot');
+  return endTurn(s);
 }

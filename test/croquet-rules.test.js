@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, resolveStroke, chooseAfterHit, target, targetName, wicketsRun, partnerOf, teams, OPTIONS } from '../sims/croquet/rules.js';
+import { newMatch, resolveStroke, chooseAfterHit, target, targetName, wicketsRun, partnerOf, teams, OPTIONS, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
 import { SEQ, WICKETS, COLORS } from '../sims/croquet/course.js';
 
 const gate = (ball, g, dir) => ({ type: 'gate', ball, gate: g, dir });
@@ -168,4 +168,174 @@ test('names and size: Far stake, Home stake, and eight players fit a move', () =
   s.players[0].next = 7; assert.equal(targetName(s), 'Far stake');
   s.players[0].next = 15; assert.equal(targetName(s), 'Home stake');
   assert.ok(JSON.stringify(s).length < 3000);
+});
+
+// ---- doubles (a race of four) and rounds ----
+const home = (s, ...ids) => ids.forEach(i => { s.players[i].next = SEQ.length - 1; });   // on the home stake
+
+test('doubles: a race of four and nothing else; sides and names', () => {
+  for (const [n, d] of [[1, false], [2, false], [3, false], [4, true]]) assert.equal(newMatch({ count: n }).doubles, d);
+  for (const n of [4, 6, 8]) assert.equal(newMatch({ count: n, mode: 'teams' }).doubles, false);   // teams find their partners at the far stake
+  const s = newMatch({ count: 4 }), i = newMatch({ count: 3 });
+  assert.equal(s.round, 1); assert.equal(s.winSide, null);
+  assert.deepEqual(SIDES, [[0, 2], [1, 3]]);
+  assert.deepEqual([0, 1, 2, 3].map(id => sideOf(s, id)), [0, 1, 0, 1]);
+  assert.equal(sideOf(i, 1), null); assert.equal(sideOf(newMatch({ count: 4, mode: 'teams' }), 1), null);
+  assert.equal(sideName(s, 0), 'Blue & Black'); assert.equal(sideName(s, 1), 'Red & Yellow');
+});
+test('standings: sides in doubles, players otherwise, sorted by wickets, stable by id', () => {
+  const s = newMatch({ count: 4 });
+  assert.deepEqual(standings(s).map(r => r.side), [0, 1]);          // tie: id order
+  s.players[1].next = 3; s.players[3].next = 2; s.players[0].next = 1;
+  let st = standings(s);
+  assert.deepEqual(st[0], { side: 1, ids: [1, 3], name: 'Red & Yellow', wickets: 5, home: 0 });
+  assert.equal(st[1].wickets, 1);
+  const m = newMatch({ names: ['A', 'B', 'C'], count: 3 });
+  m.players[2].next = 4; m.players[1].next = 4; home(m, 0); m.players[0].finished = true;
+  st = standings(m);
+  assert.deepEqual(st.map(r => r.ids[0]), [0, 1, 2]);                 // 0 has 14 wickets, then the 4-4 tie by id
+  assert.deepEqual(st[0], { side: null, ids: [0], name: 'A', wickets: 14, home: 1 });
+  assert.equal(st[2].home, 0);
+});
+test('standings in teams: every ball alone until all the partners are set, then the pairs', () => {
+  const s = newMatch({ count: 6, mode: 'teams' });
+  s.players[4].next = 2;
+  assert.deepEqual(standings(s).map(r => r.ids), [[4], [0], [1], [2], [3], [5]]);
+  ranked(s, [0, 1, 2, 3]);                                           // one of the three pairs is certain (third with fourth): still every ball alone
+  assert.equal(teams(s).length, 1); assert.equal(standings(s).length, 6);
+  ranked(s, [4]);                                                    // 5 can only be last: 0 & 5, 1 & 4, 2 & 3
+  const st = standings(s);
+  assert.deepEqual(st.map(r => r.ids), [[1, 4], [2, 3], [0, 5]]);    // 14 wickets each, in the order of their places; then 7 (5 has run none)
+  assert.deepEqual(st[1], { side: 2, ids: [2, 3], name: 'Black & Yellow', wickets: 14, home: 0 });
+  assert.deepEqual(st[2], { side: 0, ids: [0, 5], name: 'Blue & Orange', wickets: 7, home: 0 });
+});
+test('doubles: a hit on a partner gives the four options, like any ball', () => {
+  const s = newMatch({ count: 4 });
+  const r = resolveStroke(s, [hit(0, 2)]);
+  assert.equal(r.hit, 2); assert.equal(s.phase, 'choose'); assert.equal(s.strokes, 1);
+});
+test('doubles: one partner home is out, the turn ends, later turns skip them, the match goes on', () => {
+  const s = newMatch({ count: 4 });
+  home(s, 0); s.strokes = 2;
+  const r = resolveStroke(s, [post(0, 'start')]);
+  assert.deepEqual(r.out, [0]);
+  assert.equal(r.turnOver, true); assert.equal(s.phase, 'stroke'); assert.equal(s.winner, null); assert.equal(s.winSide, null);
+  assert.equal(s.turn, 1);
+  for (const who of [2, 3, 1, 2]) { resolveStroke(s, []); assert.equal(s.turn, who); }   // 0 is never up again
+});
+test('doubles: a ball knocked home by someone else is out too', () => {
+  const s = newMatch({ count: 4 });
+  home(s, 2);
+  const r = resolveStroke(s, [post(2, 'start')]);
+  assert.deepEqual(r.out, [2]); assert.equal(s.players[2].finished, true); assert.equal(s.phase, 'stroke');
+  assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
+});
+test('doubles: both partners home ends the match for that side', () => {
+  const s = newMatch({ count: 4 });
+  home(s, 0, 2); s.players[0].finished = true;                       // Blue already home
+  s.turn = 2;
+  const r = resolveStroke(s, [post(2, 'start')]);
+  assert.equal(s.phase, 'over'); assert.equal(s.winSide, 0); assert.deepEqual(s.winner, [0, 2]);
+  assert.deepEqual(r.out, [2]); assert.equal(r.turnOver, true);
+});
+test('doubles: both partners home in one shot, the last one completes the side', () => {
+  const s = newMatch({ count: 4 });
+  home(s, 0, 2);
+  const r = resolveStroke(s, [post(2, 'start'), post(0, 'start')]);
+  assert.equal(s.winSide, 0); assert.deepEqual(s.winner, [0, 2]); assert.equal(s.phase, 'over'); assert.deepEqual(r.out, [2, 0]);
+});
+test('doubles: an opponent getting home alone does not end the match', () => {
+  const s = newMatch({ count: 4 });
+  home(s, 1);
+  resolveStroke(s, []);                                              // Blue's turn passes
+  const r = resolveStroke(s, [post(1, 'start')]);
+  assert.equal(s.phase, 'stroke'); assert.equal(s.winner, null); assert.equal(s.winSide, null);
+  assert.deepEqual(r.out, [1]);
+});
+test('a ball that is out can never be hit, and a ball that goes out cannot hit another on its way', () => {
+  const s = newMatch({ count: 4 });
+  s.players[2].finished = true;
+  assert.equal(resolveStroke(s, [hit(0, 2)]).hit, null);
+  const d = newMatch({ count: 4 }); home(d, 0);
+  const r = resolveStroke(d, [post(0, 'start'), hit(0, 1)]);
+  assert.equal(r.hit, null); assert.deepEqual(d.hit, []); assert.equal(d.turn, 1);
+});
+test('three players: first ball home wins and winSide stays null', () => {
+  const s = newMatch({ count: 3 });
+  home(s, 0);
+  const r = resolveStroke(s, [post(0, 'start')]);
+  assert.deepEqual(s.winner, [0]); assert.equal(s.winSide, null); assert.equal(s.phase, 'over'); assert.deepEqual(r.out, [0]);
+});
+test('teams of four are not doubles: the partners come from the far stake, and winSide stays null', () => {
+  const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [0, 1, 2, 3]);   // 0 & 3, 1 & 2
+  home(s, 0, 2); resolveStroke(s, [post(0, 'start'), post(2, 'start')]);      // Blue and Black out: they are not partners here
+  assert.equal(s.winner, null); assert.equal(s.winSide, null); assert.equal(s.phase, 'stroke');
+});
+test('round counter increments when the turn order wraps, for 1 to 8 balls', () => {
+  for (const [n, mode] of [[1, 'race'], [2, 'race'], [3, 'race'], [4, 'race'], [6, 'teams'], [8, 'teams']]) {
+    const s = newMatch({ count: n, mode });
+    for (let i = 0; i < n - 1; i++) { endTurn(s); assert.equal(s.round, 1, `${n} balls mid-round`); }
+    endTurn(s); assert.equal(s.round, 2, `${n} balls wrap`);
+    for (let i = 0; i < n; i++) endTurn(s);
+    assert.equal(s.round, 3);
+  }
+});
+test('round counter with a finished player skipped, and with an old snapshot', () => {
+  const s = newMatch({ count: 4 });
+  s.players[3].finished = true; s.players[0].finished = true;
+  s.turn = 2; endTurn(s);                                            // 3 and 0 skipped, wraps to 1
+  assert.equal(s.turn, 1); assert.equal(s.round, 2);
+  endTurn(s); assert.equal(s.turn, 2); assert.equal(s.round, 2);
+  const old = newMatch({ count: 2 }); delete old.round;
+  old.turn = 1; endTurn(old); assert.equal(old.round, 2);          // missing round counts as 1
+});
+
+// ---- Brad and Cooper's dogs ----
+const LOOKS2 = ['polo', 'brad'];
+/** Play one turn for whoever is up: a plain shot that earns nothing, or a wicket first when bonus > 0. */
+function playTurn(s, bonus = 0) {
+  if (bonus) resolveStroke(s, [gate(s.turn, SEQ[s.players[s.turn].next].gate, SEQ[s.players[s.turn].next].dir)]);   // a wicket: one more shot
+  resolveStroke(s, []);
+}
+test('Brad: turns are counted per player as they begin, and bonus shots do not move the count', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 0]);
+  playTurn(s, 1); assert.equal(s.turn, 1); assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 1]);   // Ann ran a wicket: still one turn
+  playTurn(s, 1); playTurn(s); assert.deepEqual(s.players.map(p => p.turnsBegun), [2, 2]);
+});
+test('Brad: in the backyard his 3rd and 13th turns are lost before a shot, and nobody else\'s are', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] }), hits = [];
+  for (let n = 0; n < 60 && s.players[1].turnsBegun <= 14; n++) {
+    if (dogMess(s, LOOKS2, 'yard')) { hits.push([s.turn, s.players[s.turn].turnsBegun]); const before = s.strokesPlayed; forfeitTurn(s); assert.equal(s.strokesPlayed, before, 'no shot taken'); assert.equal(s.turn, 0, 'play passes on'); continue; }
+    playTurn(s, n % 3 === 0 ? 1 : 0);
+  }
+  assert.deepEqual(hits, DOG_TURNS.map(t => [1, t]));
+});
+test('Brad: never on the beach club, never for another look, and not once a shot has been played', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
+  assert.equal(dogMess(s, LOOKS2, 'yard'), true);
+  assert.equal(dogMess(s, LOOKS2, 'turf'), false); assert.equal(dogMess(s, ['polo', 'haus'], 'yard'), false);
+  s.turnStrokes = 1; assert.equal(dogMess(s, LOOKS2, 'yard'), false); assert.throws(() => forfeitTurn(s));
+});
+test('Brad: the choice after a hit, and the shot that follows it, are still the same turn', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
+  resolveStroke(s, [hit(1, 0)]); assert.equal(dogMess(s, LOOKS2, 'yard'), false);   // choosing
+  chooseAfterHit(s, 'lie'); assert.equal(s.phase, 'stroke'); assert.equal(dogMess(s, LOOKS2, 'yard'), false);
+  assert.throws(() => forfeitTurn(s));
+});
+test('Brad: a turn skipped because his ball is out is not counted, in doubles and in teams', () => {
+  const s = newMatch({ names: ['A', 'B', 'C', 'D'] });
+  s.players[1].finished = true; endTurn(s); assert.equal(s.turn, 2); assert.equal(s.players[1].turnsBegun, 0);
+  const t = newMatch({ count: 6, mode: 'teams' });
+  t.players[1].finished = true; endTurn(t); assert.equal(t.turn, 2); assert.deepEqual(t.players.map(p => p.turnsBegun), [1, 0, 1, 0, 0, 0]);
+});
+test('doubles: each ball\'s partner is the other ball of its side, from the first shot; a race of two or three has no partners', () => {
+  const d = newMatch({ count: 4 });
+  assert.deepEqual([0, 1, 2, 3].map(id => partnerOf(d, id)), [2, 3, 0, 1]);
+  d.players[2].finished = true;   // a partner who is home is still the partner
+  assert.equal(partnerOf(d, 0), 2);
+  assert.deepEqual(teams(d), [], 'the pairs made at the far stake are for Teams alone');
+  for (const count of [2, 3]) { const r = newMatch({ count }); for (let id = 0; id < count; id++) assert.equal(partnerOf(r, id), null); }
 });

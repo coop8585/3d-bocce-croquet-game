@@ -13,33 +13,52 @@
 // on the ground are one additive batch; the bulbs are one instanced mesh.
 import { THREE } from '../../lib/stage.js';
 import { Batch, matte, box, at, palm, hedge, grassTuft, lump, StringLights, rng, vary, V3, disposeTree } from '../../lib/scenery.js';
-import { LAWN } from './course.js';
+import { LAWN, SCALE, CURB } from './course.js';
 
 /** Where the moon shows in the sky: low over the water ahead and to the left, on the same bearing as the moonlight but lower, so it rises into view when the camera looks up the lawn. */
 const MOON = V3(4.6, 2.9, 14).normalize();
 /** Night: a deep navy sky, a low moon over the water ahead and to the left, a cool key light and a warm fill from the bulbs. */
 export const MOOD = {
   sunOff: V3(4.6, 7, 14),
-  sky: { top: 0x040818, mid: 0x0b1634, horizon: 0x223660, ground: 0x0a1122, sun: { color: 0xdfe8ff, size: 64, dir: MOON } },
-  fog: [0x131e3a, 42, 250], exposure: 1.04,
-  sun: [0xd6e0ff, 2.15], hemi: [0x93a8dc, 0x54432f, 0.82], rim: [0xffd9a8, 1.5],
+  // twilight just gone: the last blue light low over the sea, warm bulbs over the lawn (a stronger warm rim from them)
+  sky: { top: 0x040818, mid: 0x112250, horizon: 0x3a4c8a, ground: 0x0a1122, sun: { color: 0xdfe8ff, size: 64, dir: MOON } },
+  fog: [0x182651, 42, 250], exposure: 1.06,
+  sun: [0xd6e0ff, 2.05], hemi: [0x93a8dc, 0x5a4630, 0.84], rim: [0xffcf94, 1.85],
 };
 /** Where the camera may go: inside the seat walls, back to the sea wall and out over the first of the boardwalk. Nothing in here stands taller than 1.8 m (the roof overhang stops at z 20.8, palms near it lean away). */
-export const CAMERA_BOX = { x0: -5.6, x1: 5.6, z0: -11, z1: 20.5 };
+export const CAMERA_BOX = { x0: -5.6, x1: 5.6, z0: -11, z1: 20.5 + LAWN.len * (1 - 1 / SCALE) };
 /** No tree hangs over a corner of this lawn. */
 export const CANOPY = null;
 /** The low view looks this much higher than the lawn (m), so the night sky, the lights and the club are in the picture. */
 export const LOOK_UP = 0.6;
 /** How game.js draws the lawn: bright short-pile turf with a faint nap, a 0.4 m skirt that drops 2 cm to the coping. */
-export const LAWN_LOOK = { a: '#43a53f', b: '#40a03c', stripes: 4, noise: 0.07, repeat: [3, 6], skirt: 0.4, drop: -0.02, rough: 0.82, line: 0xffffff };
+export const LAWN_LOOK = { a: '#43a53f', b: '#40a03c', stripes: 4, noise: 0.07, repeat: [3, 6], skirt: 0.2, drop: -0.02, rough: 0.82, line: 0xffffff };
 
-const HX = LAWN.half, LEN = LAWN.len, EDGE = HX + LAWN_LOOK.skirt;      // the boundary, and where the skirt ends
-const PLAZA = { x: 7, z0: -11.5, z1: 17.3, y: -0.03 }, SAND = -0.06, SEA = -0.12, SHORE = 21;
-const WALL = { x0: 5.4, x1: 5.95, out: 7, h: 0.45 }, FAR = { z0: 17.3, z1: 17.85 }, BACK = { z0: -12.05, z1: -11.5 }, GAP = 1.6;
-const DECK = { x0: -13, x1: -7, z0: 2, z1: 18.5, y: 0.3 }, WALK = { half: 1.6, y: 0.45, z0: 18.26 };
-const HOUSE = { x0: -19.5, x1: -4.6, z0: 22, z1: 31, h: 3.5 };
-const POSTS = [-9.5, -3, 3.5, 10, 16.5], POST_X = 6.45, STRAND = 6.75;
-const CONC = 0xb8b5ad, COPING = 0xcbc8c0, PAINT = 0xf7f7f2, TIMBER = 0x6f5137, DARK = 0x2f2218, CREAM = 0xe6dcc4, LINEN = 0xefece2, DUNE = 0x857858;
+const HX = LAWN.half, LEN = LAWN.len;
+// The lawn grew by a tenth in December 2026 (course.js SCALE): everything beyond its far end moved out with it by DZ.
+const DZ = LEN * (1 - 1 / SCALE), far = z => z + DZ;
+const KERB = { w: 0.22, h: CURB.h };   // the 6 in curb round the lawn: its inner face is the boundary (the physics' walls)
+const PLAZA = { x: 7, z0: -11.5, z1: far(17.3), y: -0.03 }, SAND = -0.06, SEA = -0.12, SHORE = 21;
+const WALL = { x0: 5.4, x1: 5.95, out: 7, h: 0.45 }, FAR = { z0: far(17.3), z1: far(17.85) }, BACK = { z0: -12.05, z1: -11.5 }, GAP = 1.6;
+const DECK = { x0: -13, x1: -7, z0: 2, z1: far(18.5), y: 0.3 }, WALK = { half: 1.6, y: 0.45, z0: far(18.26) };
+const HOUSE = { x0: -19.5, x1: -4.6, z0: far(22), z1: far(31), h: 3.5 };
+const POSTS = [-9.5, -3, 3.8, 10.6, far(16.5)], POST_X = 6.45, STRAND = 6.75;
+/**
+ * The guests. The playing camera looks up the lawn from behind the striker with a narrow lens (on a phone held upright it
+ * takes in only a few metres either side), so four sit on the far wall facing down the lawn, where they are in the picture
+ * from the start; one sits on the beach-side wall halfway up and one stands at the deck steps, for the strokes aimed across.
+ * yaw faces the lawn; seat is the top of the wall (null: standing).
+ */
+const SIT = WALL.h + PLAZA.y, FARSEAT = FAR.z0 + 0.24;
+export const SEATS = [
+  { look: 'coral', x: 2.35, z: FARSEAT, yaw: 186, seat: SIT, ground: PLAZA.y },
+  { look: 'sun', x: 3.05, z: FARSEAT, yaw: 192, seat: SIT, ground: PLAZA.y },
+  { look: 'teal', x: -2.4, z: FARSEAT, yaw: 172, seat: SIT, ground: PLAZA.y },
+  { look: 'berry', x: -3.1, z: FARSEAT, yaw: 168, seat: SIT, ground: PLAZA.y },
+  { look: 'stripe', x: WALL.x0 + 0.24, z: 11.2, yaw: -100, seat: SIT, ground: PLAZA.y },
+  { look: 'leaf', x: -WALL.x0 + 0.45, z: 7.6, yaw: 110, seat: null, ground: PLAZA.y },
+];
+const CONC = 0xb8b5ad, COPING = 0xc4c1b9, PAINT = 0xf7f7f2, TIMBER = 0x6f5137, DARK = 0x2f2218, CREAM = 0xe6dcc4, LINEN = 0xefece2, DUNE = 0x857858;
 const WARM = 0xffb463;
 
 /** A canvas texture, seeded, repeating. */
@@ -92,10 +111,13 @@ export function buildYard() {
   const PAVER = 1.4;
   plane(-PLAZA.x, PLAZA.x, PLAZA.z0, PLAZA.z1, PLAZA.y, new THREE.MeshStandardMaterial({ map: paverTexture([2 * PLAZA.x / PAVER, (PLAZA.z1 - PLAZA.z0) / PAVER]), roughness: 0.9 }), true);
 
-  // ---- the lawn's edge: a concrete coping flush with the foot of the skirt, and the painted lines and corner arcs ----
-  { const c = 0.5, top = LAWN_LOOK.drop, t = 0.06;
-    for (const s of [-1, 1]) put(flat, c, t, LEN + 2 * (LAWN_LOOK.skirt + c), s * (EDGE + c / 2), top - t / 2, LEN / 2, COPING);
-    put(flat, 2 * EDGE, t, c, 0, top - t / 2, -LAWN_LOOK.skirt - c / 2, COPING); put(flat, 2 * EDGE, t, c, 0, top - t / 2, LEN + LAWN_LOOK.skirt + c / 2, COPING);
+  // ---- the lawn's edge: a 6 in poured concrete curb all the way round (a ball banks off its inner face, which is the
+  // boundary), a paler bullnose along its top, and the painted lines and corner arcs on the turf inside it ----
+  { const w = KERB.w, h = KERB.h - PLAZA.y, y = PLAZA.y + h / 2, ox = HX + w / 2, L = LEN + 2 * w;
+    for (const s of [-1, 1]) { put(flat, w, h, L, s * ox, y, LEN / 2, COPING); put(props, w - 0.03, 0.02, L, s * ox, KERB.h + 0.008, LEN / 2, 0xd9d6ce); }
+    for (const z of [-w / 2, LEN + w / 2]) { put(flat, 2 * HX, h, w, 0, y, z, COPING); put(props, 2 * HX, 0.02, w - 0.03, 0, KERB.h + 0.008, z, 0xd9d6ce); }
+    // the curb's inner face catches the bulbs overhead: a faint warm wash along it
+    for (const s of [-1, 1]) glow.add(new THREE.PlaneGeometry(LEN, KERB.h).rotateY(-s * Math.PI / 2), at(s * (HX - 0.004), KERB.h / 2, LEN / 2), new THREE.Color(0.07, 0.055, 0.04));
     const lw = 0.07, inset = lw / 2, lx = HX - inset, arc = 0.9;   // the paint's outer edge is the boundary itself, so the game's boundary line lies along it
     for (const s of [-1, 1]) put(flat, lw, 0.006, LEN - 2 * inset + lw, s * lx, 0.003, LEN / 2, PAINT);
     put(flat, 2 * lx - lw, 0.006, lw, 0, 0.003, inset, PAINT); put(flat, 2 * lx - lw, 0.006, lw, 0, 0.003, LEN - inset, PAINT);
@@ -158,7 +180,7 @@ export function buildYard() {
     if (i < POSTS.length - 1) { strings.add(top(s, i), top(s, i + 1), 0.28); strings.add(top(s, i), top(-s, i + 1), 0.5); }
   });
   strings.add(top(-1, 4), V3(-6.3, HOUSE.h + 0.75, HOUSE.z0 - 1.2), 0.5);              // on to the house roof, and to the first cabana
-  strings.add(top(1, 4), V3(7.5, 2.75, 20.0), 0.4);
+  strings.add(top(1, 4), V3(7.5, 2.75, far(20.0)), 0.4);
 
   // ---- fire pits: a concrete bowl, flames, the glow on the ground and one real light each ----
   let lights = 0;
@@ -182,8 +204,8 @@ export function buildYard() {
   firePit(4.9, SAND, -15.2); ring(4.9, SAND, -15.2, 5, 1.75, 1.2, 4.4);                // behind the start, by the bar
   // the head of the boardwalk: the strip of the far end that the playing camera keeps in the top of the frame. A fire bowl
   // each side of the walk (no lamp of their own) and a tall timber floor lantern each side of the top step, so that strip glows
-  firePit(3.15, SAND, 21.4, false); firePit(-3.15, SAND, 21.4, false);
-  for (const s of [-1, 1]) { const x = s * 2.05, z = 18.75, y = SAND, H = 1.05;
+  firePit(3.15, SAND, far(21.4), false); firePit(-3.15, SAND, far(21.4), false);
+  for (const s of [-1, 1]) { const x = s * 2.05, z = far(18.75), y = SAND, H = 1.05;
     put(props, 0.42, 0.08, 0.42, x, y + 0.04, z, DARK); put(props, 0.4, 0.06, 0.4, x, y + H - 0.03, z, DARK);
     for (const [dx, dz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) put(props, 0.05, H - 0.1, 0.05, x + dx * 0.17, y + H / 2, z + dz * 0.17, vary(TIMBER, R, 0.06));
     put(lit, 0.3, H - 0.24, 0.3, x, y + H / 2, z, new THREE.Color(1.15, 0.42, 0.08)); pool(x, y + 0.014, z, 2.0, AMBER); pool(-s * 0.6, WALK.y + 0.008, z + 0.4, 1.4, AMBER.clone().multiplyScalar(0.7)); }
@@ -192,7 +214,7 @@ export function buildYard() {
   const lounger = (x, z, ry) => { const m = at(x, SAND, z, 0, ry);
     props.add(box(0.64, 0.07, 1.95), on(m, 0, 0.27, 0), vary(TIMBER, R, 0.08)); for (const s of [-1, 1]) props.add(box(0.06, 0.24, 1.7), on(m, s * 0.26, 0.12, 0), DARK);
     props.add(box(0.58, 0.09, 1.25), on(m, 0, 0.35, 0.33), CREAM); props.add(box(0.58, 0.09, 0.72), on(m, 0, 0.5, -0.6, 0.62), CREAM); props.add(box(0.64, 0.05, 0.74), on(m, 0, 0.44, -0.62, 0.62), vary(TIMBER, R, 0.08)); };
-  for (const [x, z] of [[10.2, -3.6], [10.4, 1.2], [9.9, 5.6], [13.2, 16.6], [15.5, 10.6], [-9.2, -3.2]]) {
+  for (const [x, z] of [[10.2, -3.6], [10.4, 1.2], [9.9, 5.6], [13.2, far(16.6)], [15.5, 10.6], [-9.2, -3.2]]) {
     const ry = x > 0 ? Math.PI / 2 + (R() - 0.5) * 0.25 : -0.5;
     lounger(x, z - 0.5, ry); lounger(x + 0.1, z + 0.5, ry);
     props.add(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 12), at(x - 0.75, SAND + 0.42, z), 0xd9d3c4); props.add(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 6), at(x - 0.75, SAND + 0.21, z), DARK);
@@ -210,7 +232,7 @@ export function buildYard() {
     for (const s of [-1, 1]) props.add(box(0.6, 0.16, 0.36), on(m, s * 0.45, 0.52, 0.72, 0.5), s > 0 ? 0x9fb7c4 : LINEN);
     lit.add(new THREE.SphereGeometry(0.1, 10, 8), on(m, 0, H - 0.45, 0), hot(WARM, 2.6));
     pool(x, SAND + 0.55, z, 1.3, AMBER.clone().multiplyScalar(0.8)); pool(x, SAND + 0.012, z, 3.0, AMBER.clone().multiplyScalar(0.5)); };
-  cabana(9.1, 21.6, 0.06); cabana(13.4, 20.2, -0.1); cabana(14.2, 6.2, 0.12);
+  cabana(9.1, far(21.6), 0.06); cabana(13.4, far(20.2), -0.1); cabana(14.2, 6.2, 0.12);
 
   // ---- the beach house: glass walls glowing warm under a flat roof, timber cladding, a dining terrace in front ----
   { const H = HOUSE, w = H.x1 - H.x0, d = H.z1 - H.z0, y0 = DECK.y, cx = (H.x0 + H.x1) / 2, cz = (H.z0 + H.z1) / 2, roofY = y0 + H.h;
@@ -236,12 +258,12 @@ export function buildYard() {
     put(props, r1 - r0, 0.28, rz1 - rz0, (r0 + r1) / 2, roofY + 0.14, (rz0 + rz1) / 2, 0x2b211a); put(props, r1 - r0 - 0.1, 0.03, rz1 - rz0 - 0.1, (r0 + r1) / 2, roofY - 0.012, (rz0 + rz1) / 2, 0x94683c);
     for (let i = 0; i < 4; i++) put(props, 0.16, H.h, 0.16, H.x0 + 0.4 + i * (w - 0.2) / 3, y0 + H.h / 2, rz0 + 0.3, 0x6b4a2e);
     // the upper room at the back: cedar, a ribbon of window
-    const u = { x0: H.x0, x1: -12.4, z0: 25.6, z1: H.z1, y0: roofY + 0.28, y1: roofY + 2.95 }, ux = (u.x0 + u.x1) / 2, uz = (u.z0 + u.z1) / 2, uy = (u.y0 + u.y1) / 2;
+    const u = { x0: H.x0, x1: -12.4, z0: far(25.6), z1: H.z1, y0: roofY + 0.28, y1: roofY + 2.95 }, ux = (u.x0 + u.x1) / 2, uz = (u.z0 + u.z1) / 2, uy = (u.y0 + u.y1) / 2;
     put(props, u.x1 - u.x0, u.y1 - u.y0, u.z1 - u.z0, ux, uy, uz, 0x6f4d2f); put(props, u.x1 - u.x0 + 1.2, 0.16, u.z1 - u.z0 + 1.2, ux, u.y1 + 0.08, uz, 0x2b211a);
     put(lit, u.x1 - u.x0 - 1.2, 1.25, 0.04, ux, uy + 0.1, u.z0 - 0.02, glass(0.7)); put(lit, 0.04, 1.25, 3.2, u.x1 + 0.02, uy + 0.1, uz - 0.6, glass(0.7));
     for (let i = 0; i <= 4; i++) put(props, 0.08, 1.35, 0.07, u.x0 + 0.6 + i * (u.x1 - u.x0 - 1.2) / 4, uy + 0.1, u.z0 - 0.04, DARK);
     // the terrace: dining tables with candles, a big cream umbrella
-    for (const [x, z, brolly] of [[-8.6, 19.9, 0], [-12.3, 20.1, 1], [-16.2, 19.8, 0]]) {
+    for (const [x, z, brolly] of [[-8.6, far(19.9), 0], [-12.3, far(20.1), 1], [-16.2, far(19.8), 0]]) {
       put(props, 1.7, 0.05, 0.95, x, y0 + 0.75, z, vary(0x8a623c, R, 0.06)); for (const s of [-1, 1]) put(props, 0.08, 0.72, 0.7, x + s * 0.65, y0 + 0.36, z, DARK);
       for (const sx of [-0.42, 0.42]) for (const sz of [-1, 1]) { put(props, 0.44, 0.05, 0.44, x + sx, y0 + 0.46, z + sz * 0.72, 0x3a2c20); put(props, 0.44, 0.46, 0.04, x + sx, y0 + 0.71, z + sz * 0.93, 0x3a2c20); for (const l of [-0.19, 0.19]) put(props, 0.04, 0.46, 0.04, x + sx + l, y0 + 0.23, z + sz * 0.72, 0x3a2c20); }
       lit.add(new THREE.CylinderGeometry(0.04, 0.04, 0.12, 8), at(x, y0 + 0.84, z), hot(WARM, 2.6)); glow.add(new THREE.CircleGeometry(0.6, 14).rotateX(-Math.PI / 2), at(x, y0 + 0.782, z), new THREE.Color(0.22, 0.13, 0.05));
@@ -272,9 +294,9 @@ export function buildYard() {
   // a palm within reach of the camera's box leans away from it, so no frond hangs over where the camera flies
   const away = (x, z, d) => { const nx = Math.min(Math.max(x, CAMERA_BOX.x0), CAMERA_BOX.x1), nz = Math.min(Math.max(z, CAMERA_BOX.z0), CAMERA_BOX.z1);
     return Math.hypot(x - nx, z - nz) < 8 ? Math.atan2(x - nx, z - nz) + (d - 3.14) * 0.08 : d; };
-  palms.forEach(([x, z, h], i) => { const lean = 0.08 + R() * 0.12, dir = away(x, z, R() * 6.283);
+  palms.forEach(([x, z0, h], i) => { const z = z0 > 15 ? far(z0) : z0; const lean = 0.08 + R() * 0.12, dir = away(x, z, R() * 6.283);
     palm(T, { x, z, y: SAND, h, lean, dir, seed: 700 + i, bark: 0x7c684f, frond: fronds, size: 1 + R() * 0.15 }); });
-  const scrub = [[7.4, 18.6, 16, 18.2], [-6.2, 18.4, -2.2, 18.6], [2.2, 18.5, 6.4, 18.5], [7.6, -6.4, 7.8, -11.2], [-8, -12.6, -15, -12.2]];
+  const scrub = [[7.4, far(18.6), 16, far(18.2)], [-6.2, far(18.4), -2.2, far(18.6)], [2.2, far(18.5), 6.4, far(18.5)], [7.6, -6.4, 7.8, -11.2], [-8, -12.6, -15, -12.2]];
   scrub.forEach(([x0, z0, x1, z1], i) => { const n = Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.5);
     for (let k = 0; k <= n; k++) { const t = k / n, x = x0 + (x1 - x0) * t + (R() - 0.5) * 0.7, z = z0 + (z1 - z0) * t + (R() - 0.5) * 0.7;
       if (R() < 0.7) grassTuft(leaves, { x, z, y: SAND, h: 0.55 + R() * 0.5, seed: 3000 + i * 100 + k, color: R() < 0.5 ? 0x93a260 : 0x748f4e });

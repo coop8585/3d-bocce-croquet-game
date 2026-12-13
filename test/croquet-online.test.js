@@ -6,27 +6,48 @@ import assert from 'node:assert/strict';
 // A canvas that takes any drawing and draws nothing: the yard and the name labels paint their textures on one.
 const anything = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'length' ? 0 : anything()), apply: () => anything(), set: () => true });
 globalThis.document = /** @type {any} */ ({ createElement: () => ({ width: 0, height: 0, getContext: () => anything() }) });
+// The faces on the round map load as images: here each one is "in" at once, with nothing in it (the map draws an initial instead).
+globalThis.Image = /** @type {any} */ (class { constructor() { this.complete = true; this.naturalWidth = 0; } addEventListener() {} });
 const { THREE } = await import('../lib/stage.js');
 const { createCroquet } = await import('../sims/croquet/game.js');
+const { forfeitTurn } = await import('../sims/croquet/rules.js');
 
 const noop = () => {};
 const NAMES = ['Ann', 'Bob', 'Cap', 'Brad'], LOOK = ['polo', 'shades', 'cap', 'brad'];
 /**
- * One phone in a Teams match of four. seat: the seat its player holds. bots: the seats a bot plays as the match stands.
- * Returns the game, the moves it handed over to be sent, and a way to run its clock until something is true.
+ * One phone in a match of four (Teams in Coop's backyard unless more says otherwise). seat: the seat its player holds.
+ * bots: the seats a bot plays as the match stands. more: { mode, court, card }; card: the round card stays up until the
+ * test closes it (without it no card shows, as when the screen has something else on it).
+ * Returns the game, the moves it handed over to be sent, a way to run its clock until something is true, and what the
+ * screen was asked to show: seen.cards (round cards), seen.clips (the win video), seen.banners, seen.scores, seen.pops.
  */
-function phone(seat, bots) {
+function phone(seat, bots, more = {}) {
   const stage = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 0.46, 0.1, 500), controls: { enabled: true },
     invalidate: noop, shadowFocus: noop, place: noop, goTo: noop, stepAnim: noop, setMood: noop, resetMood: noop, onFrame: () => noop };
-  const hud = new Proxy({}, { get: (t, k) => (k === 'drag' ? () => noop : noop) });   // every readout takes what it is given
+  const seen = { cards: [], clips: [], banners: [], scores: [], pops: [] };
+  const screen = {
+    summary: spec => { if (!spec || !more.card) return null; seen.cards.push(spec); return { redraw: noop }; },
+    bumper: clip => { if (clip) seen.clips.push(clip); },   // the test ends the clip by calling its onDone
+    banner: b => { if (b) seen.banners.push(b); },
+    score: items => { seen.scores.push(items); },
+    pop: p => { if (p) seen.pops.push(p); },
+  };
+  const hud = new Proxy(screen, { get: (t, k) => (k in t ? t[k] : k === 'drag' ? () => noop : noop) });   // every other readout takes what it is given
   const sent = [];
   let seed = 7; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // the bots' small errors, the same every run
   const game = createCroquet({ stage, hud, players: NAMES.map((name, i) => ({ name, look: LOOK[i] })), onExit: noop,
-    net: { mine: [seat], send: ev => sent.push(ev) }, court: '', mode: 'teams', bots, rng });
+    net: { mine: [seat], send: ev => sent.push(ev) }, court: more.court || '', mode: more.mode || 'teams', bots, rng });
   /** Run the clock in small steps until ok() holds; false if it never does within that many seconds. */
   const until = (ok, seconds = 60) => { for (let t = 0; t < seconds; t += 0.05) { if (ok()) return true; game.tick(0.05); } return ok(); };
-  return { game, sent, until };
+  return { game, sent, until, seen };
 }
+const copy = o => JSON.parse(JSON.stringify(o));
+/** A shot from another phone that this one takes as it stands (it is not that ball's turn here), leaving the lawn as lie has it. */
+const jump = lie => ({ t: 'stroke', by: 2, a: 0, p: 0.2, from: { x: 0, z: 2 }, line: 'Cap: a shot', toast: '', after: lie });
+/** The lawn as it stands, but with Brad (seat 3) about to begin his third turn: the one Cooper's dogs cost him in the backyard. */
+function bradsThird(game) { const lie = copy(game.snapshot()); lie.s.turn = 3; lie.s.strokes = 1; lie.s.hit = []; lie.s.turnStrokes = 0; lie.s.players[3].turnsBegun = 3; return lie; }
+/** That lawn after the turn was lost. */
+function lost(lie) { const after = copy(lie); forfeitTurn(after.s); return after; }
 const inTheAir = g => g.phase === 'swing' || g.phase === 'roll';
 
 test('walking into a match where all the room has stored is someone leaving: this phone can still play its own first shot', () => {
@@ -76,4 +97,142 @@ test('a bot shot still in the air when its player comes back and plays is taken 
   assert.equal(sent.filter(e => e.by === 1).length, 0, 'the bot shot for a ball whose player had played was sent');
   assert.equal(sent[1].by, 2);
   assert.equal(sent[1].after.s.strokesPlayed, hers.s.strokesPlayed + 1);   // the next shot was played from his lie
+});
+
+// ---- Brad's lost turn (Coop's backyard, his 3rd and 13th turns), the round card and the win video, with other phones in the match ----
+test('Brad\'s lost turn, played on his own phone, is shown here as it happened: this phone takes the lie it left and sends nothing', () => {
+  const { game, sent, until, seen } = phone(0, [1, 2]);   // Brad (seat 3) is a person on his own phone
+  assert.ok(until(() => game.phase === 'aim', 10));
+  const lie = bradsThird(game);
+  game.remote([jump(lie)]);
+  assert.ok(until(() => game.phase === 'wait' && game.state.turn === 3, 10), `stuck in "${game.phase}"`);
+  game.remote([{ t: 'forfeit', by: 3, line: 'Brad stepped in what Cooper\'s dogs left and loses the turn', after: lost(lie) }]);
+  assert.equal(game.mishap, true, 'the mishap is not shown'); assert.equal(seen.pops.length, 1);
+  assert.ok(until(() => game.phase === 'aim', 10), `stuck in "${game.phase}"`);
+  assert.equal(game.mishap, false); assert.equal(game.state.turn, 0); assert.equal(game.state.round, 2);
+  assert.deepEqual(sent, [], 'it was his phone\'s to send');
+});
+test('a lost turn is sent by the phone that plays it, with that ball\'s seat: Brad\'s own phone, or the one playing the bots when a bot plays as Brad', () => {
+  for (const [seat, bots, who] of [[3, [1, 2], 'Brad'], [0, [1, 2, 3], 'Brad (bot)']]) {
+    const { game, sent, until } = phone(seat, bots);
+    assert.ok(until(() => game.phase === (seat === 0 ? 'aim' : 'wait'), 10));
+    game.remote([jump(bradsThird(game))]);
+    assert.ok(until(() => game.mishap, 10), `seat ${seat}: no mishap; stuck in "${game.phase}"`);
+    assert.ok(until(() => sent.length > 0, 10), `seat ${seat}: nothing sent; stuck in "${game.phase}"`);
+    const ev = sent[0];
+    assert.equal(ev.t, 'forfeit'); assert.equal(ev.by, 3); assert.equal(ev.line, `${who} stepped in what Cooper's dogs left and loses the turn`);
+    assert.equal(ev.after.s.turn, 0); assert.equal(ev.after.s.players[3].turnsBegun, 3); assert.equal(ev.after.s.strokesPlayed, game.state.strokesPlayed, 'no shot was played');
+    assert.ok(until(() => game.phase === (seat === 0 ? 'aim' : 'wait') && game.state.turn === 0, 10), `seat ${seat}: stuck in "${game.phase}"`);
+    assert.equal(sent.filter(e => e.t === 'forfeit').length, 1, 'sent once');
+  }
+});
+test('a phone that does not play the bots waits for a bot\'s lost turn to come from the room', () => {
+  const { game, sent, until } = phone(1, [2, 3]);   // Ann (seat 0) holds the lowest seat: her phone plays the bots
+  assert.ok(until(() => game.phase === 'wait', 10));
+  game.remote([jump(bradsThird(game))]);
+  game.tick(8);
+  assert.equal(game.phase, 'wait'); assert.equal(game.mishap, false); assert.equal(game.state.turn, 3); assert.deepEqual(sent, []);
+});
+test('a bot\'s lost turn still being shown when its player comes back is dropped, never sent: the room\'s word stands', () => {
+  // Brad is back and his own phone has played the lost turn: both reach this phone while its bot is still hopping off the lawn
+  const a = phone(0, [1, 2, 3]);
+  assert.ok(a.until(() => a.game.phase === 'aim', 10));
+  const lie = bradsThird(a.game);
+  a.game.remote([jump(lie)]);
+  assert.ok(a.until(() => a.game.mishap, 10));
+  a.game.remote([{ t: 'back', seat: 3 }, { t: 'forfeit', by: 3, line: 'Brad stepped in what Cooper\'s dogs left and loses the turn', after: lost(lie) }]);
+  assert.ok(a.until(() => a.game.phase === 'aim' && a.game.state.turn === 0, 10), `stuck in "${a.game.phase}"`);
+  assert.deepEqual(a.sent, []); assert.deepEqual(a.game.bots, [1, 2]);
+  // Brad is back but has not played yet: the turn is his to lose on his own phone, and this phone waits for it
+  const b = phone(0, [1, 2, 3]);
+  assert.ok(b.until(() => b.game.phase === 'aim', 10));
+  b.game.remote([jump(bradsThird(b.game))]);
+  assert.ok(b.until(() => b.game.mishap, 10));
+  b.game.remote([{ t: 'back', seat: 3 }]);
+  b.game.tick(8);
+  assert.equal(b.game.phase, 'wait'); assert.equal(b.game.state.turn, 3); assert.deepEqual(b.sent, []); assert.deepEqual(b.game.bots, [1, 2]);
+});
+test('the round card holds the next shot, a bot\'s too, until it closes, and news from the room waits behind it', () => {
+  const { game, sent, until, seen } = phone(1, [2, 3], { card: true });   // Ann plays on her own phone; this is Bob's
+  assert.ok(until(() => game.phase === 'wait', 10));
+  // Ann's first shot comes in; Bob plays his; the bots on seats 2 and 3 are Ann's phone's to play, so their shots come from the room
+  const one = copy(game.snapshot()); one.s.turn = 1; one.s.turns = 2; one.s.strokesPlayed = 1; one.s.players[1].turnsBegun = 1;
+  game.remote([jump(one)]);
+  assert.ok(until(() => game.phase === 'aim', 10), `stuck in "${game.phase}"`);
+  game.stroke(0.12, 90);   // a soft shot to the side: Bob's turn is over
+  assert.ok(until(() => sent.length === 1 && game.state.turn === 2 && game.phase === 'wait', 30), `stuck in "${game.phase}"`);
+  // the last shot of the round, by the bot on seat 3, shown here as it was played: back to Ann, and round 2
+  const end = copy(game.snapshot()); end.s.turn = 3; end.s.turns += 1; end.s.players[3].turnsBegun = 1;
+  game.remote([jump(end)]);
+  assert.ok(until(() => game.phase === 'wait' && game.state.turn === 3, 10));
+  const next = copy(end); next.s.players[3].inPlay = true; next.balls.push({ id: 3, x: 0.4, z: 3 }); next.s.turn = 0; next.s.turns += 1; next.s.round = 2; next.s.strokesPlayed += 1; next.s.players[0].turnsBegun = 2;
+  game.remote([{ t: 'stroke', by: 3, a: 0, p: 0.2, from: { x: 0.3, z: 1.5 }, line: 'Brad (bot): a shot', toast: '', after: next }]);
+  assert.ok(until(() => game.summary, 30), `no round card; stuck in "${game.phase}"`);
+  assert.equal(seen.cards.length, 1); assert.equal(seen.cards[0].rows.length, 4); assert.equal(seen.cards[0].seconds, 5);
+  seen.cards[0].canvas.draw(anything(), 320, 420);   // the plan of the lawn draws, pins and all
+  // Ann's next shot arrives while the card is up: it waits
+  const later = copy(next); later.s.turn = 1; later.s.turns += 1; later.s.strokesPlayed += 1; later.s.players[1].turnsBegun = 2;
+  game.remote([{ t: 'stroke', by: 0, a: 0, p: 0.2, from: { x: 0, z: 1.5 }, line: 'Ann: a shot', toast: '', after: later }]);
+  game.tick(3);
+  assert.equal(game.summary, true, 'the card went by itself'); assert.equal(game.state.turn, 0, 'a shot was played behind the card');
+  seen.cards[0].onDone();
+  assert.ok(until(() => game.phase === 'aim' && game.state.turn === 1, 30), `stuck in "${game.phase}"`);
+  assert.equal(seen.cards.length, 1); assert.equal(sent.length, 1);
+});
+test('a round the bots finish on this phone shows the card too, and no bot plays until it closes', () => {
+  const { game, sent, until, seen } = phone(0, [1, 2, 3], { card: true });
+  assert.ok(until(() => game.phase === 'aim', 10));
+  game.stroke(0.12, 90);
+  assert.ok(until(() => game.summary, 240), `no round card; stuck in "${game.phase}" on turn ${game.state.turn}`);
+  assert.equal(game.state.round, 2); assert.equal(game.state.turn, 0);
+  const n = sent.length; game.tick(6);
+  assert.equal(game.summary, true); assert.equal(sent.length, n);
+  seen.cards[0].onDone();
+  assert.ok(until(() => game.phase === 'aim', 10), `stuck in "${game.phase}"`);
+});
+test('the win: the video once, then the result; after a rematch, started here or on another phone, the next win shows it again', () => {
+  const { game, sent, until, seen } = phone(0, [1, 2]);
+  assert.ok(until(() => game.phase === 'aim', 10));
+  const won = copy(game.snapshot()); won.s.phase = 'over'; won.s.winner = [0, 2];
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(seen.clips.length, 1); assert.equal(seen.clips[0].src, 'media/trailer.mp4'); assert.equal(seen.banners.length, 0, 'the result waits for the clip');
+  seen.clips[0].onDone();
+  assert.equal(seen.banners.length, 1); assert.equal(seen.banners[0].title, 'Blue and Black win!'); assert.equal(seen.clips.length, 1);
+  seen.banners[0].actions.find(a => a.label === 'Rematch').onClick();   // this player taps Rematch
+  assert.deepEqual(sent.map(e => e.t), ['rematch']);
+  assert.ok(until(() => game.phase === 'aim' && game.state.winner === null, 10), `stuck in "${game.phase}"`);
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(seen.clips.length, 2, 'the second match\'s win has its clip');
+  game.remote([{ t: 'rematch' }]);   // someone else taps Rematch while that clip is still playing here
+  assert.ok(until(() => game.phase === 'aim' && game.state.winner === null, 10), `stuck in "${game.phase}"`);
+  seen.clips[1].onDone();   // the old clip ending late changes nothing
+  assert.equal(game.phase, 'aim'); assert.equal(seen.banners.length, 1);
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(seen.clips.length, 3);
+});
+test('a race of four is doubles: the scoreboard shows the two sides, and the win names the side', () => {
+  const { game, until, seen } = phone(0, [], { mode: 'race' });
+  assert.ok(until(() => game.phase === 'aim', 10));
+  assert.equal(game.state.doubles, true);
+  assert.deepEqual(seen.scores[seen.scores.length - 1].map(c => c.name), ['Blue & Black', 'Red & Yellow']);
+  const won = copy(game.snapshot()); won.s.phase = 'over'; won.s.winner = [1, 3]; won.s.winSide = 1; won.s.players[1].finished = won.s.players[3].finished = true;
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10)); seen.clips[0].onDone();
+  assert.equal(seen.banners[0].title, 'Red & Yellow win!'); assert.match(seen.banners[0].lines[0], /^Bob and Brad: both balls home/);
+  const teams = phone(0, [1, 2, 3]);   // a Teams game of four is not doubles: a chip for every ball
+  assert.ok(teams.until(() => teams.game.phase === 'aim', 10));
+  assert.equal(teams.game.state.doubles, false); assert.equal(teams.seen.scores[teams.seen.scores.length - 1].length, 4);
+});
+test('the beach club: the aim line folds off the curb, a ball banks off it and stays on the lawn, and the guests hear about it', () => {
+  const { game, sent, until } = phone(0, [1, 2, 3], { court: 'turf' });
+  assert.ok(until(() => game.phase === 'aim', 10));
+  assert.ok(game.crowd, 'the guests are on the walls');
+  game.pull(0.9);   // the power is set: the dots follow the bank
+  game.stroke(1, 90);   // a full swing straight at the side curb
+  assert.ok(until(() => sent.length === 1, 60), `stuck in "${game.phase}"`);
+  assert.match(sent[0].line, /curb/); assert.equal(sent[0].mood, 'bank');
+  const b = sent[0].after.balls.find(q => q.id === 0); assert.ok(Math.abs(b.x) < 4.2 && b.z > 0 && b.z < 16.8, 'still on the lawn');
 });
