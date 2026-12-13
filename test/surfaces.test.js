@@ -309,3 +309,12 @@ test('croquet: the bank preview follows the real stroke to its first two banks',
   if (p.banks < 2) { near(end.x, b.x, 1e-9, 'the preview ends where the ball stops'); near(end.z, b.z, 1e-9); }
   assert.equal(course.previewPath('yard', x, z, ux, uz, 0.8).banks, 0, 'no curb in the backyard');
 });
+test('croquet: the bank preview follows a send too, which leaves at its own speed and not the speed of a normal shot', () => {
+  const x = 0.5, z = ft(20), a = 25 * Math.PI / 180, ux = Math.sin(a), uz = Math.cos(a), v = 0.9 * course.speedFor(0.5);
+  const s = course.surfaceOf('turf'), w = new World({ decel: s.decel, drag: s.drag, slide: s.slide, height: s.height, dt: 1 / 300, walls: course.makeWorld('turf').walls });
+  const b = w.add(0, x, z, course.R, course.MASS); w.strike(b, ux * v, uz * v); w.settle(60);
+  const p = course.previewPath('turf', x, z, ux, uz, 0.5, v), end = p.pts[p.pts.length - 1];
+  assert.ok(p.banks < 2, 'a gentle send: it stops before a second bank'); near(end.x, b.x, 1e-9, 'the preview ends where the sent ball stops'); near(end.z, b.z, 1e-9);
+  const full = course.previewPath('turf', x, z, ux, uz, 0.5), far = full.pts[full.pts.length - 1];
+  assert.ok(Math.hypot(far.x - end.x, far.z - end.z) > 0.05, 'and that is not where a normal shot of the same pull would stop');
+});

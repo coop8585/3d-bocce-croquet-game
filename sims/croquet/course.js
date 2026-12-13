@@ -15,7 +15,9 @@ export const WICKET = { width: 0.2, height: 0.3, wire: 0.007 };
 export const STAKE_R = 0.019;
 export const MALLET_HEAD = ft(0.75);   // 9 inches
 export const V_MAX = 6.2;         // ball speed off a full swing, m/s
-export const COLORS = [{ name: 'Blue', hex: '#1f55d6' }, { name: 'Red', hex: '#d8261c' }, { name: 'Black', hex: '#1b1b1f' }, { name: 'Yellow', hex: '#f0c419' }];
+// The balls in order of play: the classic six, then two more. ink is the text colour that reads on the ball's colour.
+export const COLORS = [{ name: 'Blue', hex: '#1f55d6', ink: '#ffffff' }, { name: 'Red', hex: '#d8261c', ink: '#ffffff' }, { name: 'Black', hex: '#1b1b1f', ink: '#ffffff' }, { name: 'Yellow', hex: '#f0c419', ink: '#15211a' },
+  { name: 'Green', hex: '#2ee66b', ink: '#15211a' }, { name: 'Orange', hex: '#f07f1c', ink: '#ffffff' }, { name: 'Purple', hex: '#8b3fd9', ink: '#ffffff' }, { name: 'Pink', hex: '#ff6fb5', ink: '#15211a' }];
 
 export const STAKES = { start: { x: 0, z: L(3) }, turn: { x: 0, z: L(47) } };
 // The nine wickets. Every wicket is run along the length of the lawn.
@@ -89,12 +91,13 @@ function curbWalls(court) {
 /**
  * Where a ball struck from (x, z) along unit (ux, uz) at a pull of power will run, on the lawn alone (no other balls, no
  * wires): points every 0.1 s, up to where it stops or, if it banks off the curb more than once, up to the second bank.
- * For the aim line on a curbed court.
+ * For the aim line on a curbed court. speed: the speed the ball leaves at when that is not a normal shot's (a ball that
+ * is sent leaves at a share of it).
  * @returns {{pts:{x:number,z:number}[], banks:number}}
  */
-export function previewPath(court, x, z, ux, uz, power) {
+export function previewPath(court, x, z, ux, uz, power, speed = speedFor(power)) {
   const s = surfaceOf(court), w = new World({ decel: s.decel, drag: s.drag, slide: s.slide, height: s.height, dt: 1 / 300, walls: curbWalls(court) });
-  const b = w.add(0, x, z, R, MASS), sp = speedFor(power), pts = [{ x, z }];
+  const b = w.add(0, x, z, R, MASS), sp = speed, pts = [{ x, z }];
   w.strike(b, ux * sp, uz * sp);
   let banks = 0, k = 0;
   while (w.moving && w.time < 30) {

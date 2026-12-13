@@ -11,13 +11,16 @@ Created by **Matthew Norris**. Contributors: **Coop Da Scoop**, **MegaWattMatt**
 
 | | Bocce | Croquet |
 |---|---|---|
-| Players | 1 v 1 (two phones) or 2 v 2 (four phones, two balls each) | 2 to 4 online: Blue, Red, Black, Yellow (1 to 4 on a shared phone) |
+| Players | 1 v 1 (two phones) or 2 v 2 (four phones, two balls each) | Teams: 4, 6 or 8 balls, with a bot in every seat a friend does not take. Race: 2 to 4 players, and four play 2 v 2 doubles, Blue & Black against Red & Yellow. Blue, Red, Black, Yellow, Green, Orange, Purple, Pink |
 | Field | 50 ft by 12 ft court with boards | 55 ft by 27 ft 6 in lawn, nine wickets, two stakes; the beach club's is closed in by a 6 in concrete curb |
-| Turns | The team that is not closest (OUT) throws until it gets inside or runs out | One stroke; a wicket or the turning stake adds one, a roquet adds two |
-| Win | First to 11 | First to hit the finishing stake after all 14 wicket points |
+| Turns | The team that is not closest (OUT) throws until it gets inside or runs out | One shot; a wicket or the far stake adds one. Hit another ball and pick one of four: send it away with a foot on your own ball, send it with no foot so both roll (either send is your shot), or set up a mallet head from it or play from where you stopped (and take one shot). Each other ball earns that once in a turn |
+| Win | First to 11 | Teams: the order the balls reach the far stake sets the partners (first with last, second with second to last). A ball that hits the home stake after all 14 wickets is out, and the first pair with both balls out wins. Race: first to hit the home stake after all 14 wickets; in doubles, the first side with both balls home |
 
 Controls. Bocce: pull down on the 3D view for power, slide sideways to aim, let go. Croquet: aim first (drag left or right; the next
-wicket starts centred), then tap Set power, pull down and let go. A compass and a numbered map show where the next wicket is.
+wicket starts centred), then tap Set power, pull down and let go. After a hit, four buttons give the choice: Send, foot on; Send, no foot;
+Mallet head away; Play it here. For a mallet head, drag to pick the side of the other ball, then tap Aim from here.
+A compass and a numbered map show where the next wicket is. When every ball has had a turn, a card shows the standings and the
+map for five seconds.
 Distances show in feet and inches, speeds in mph. The scoreboard, key moments and how-to sit behind the menu button.
 
 ## How playing apart works
@@ -25,7 +28,14 @@ Distances show in feet and inches, speeds in mph. The scoreboard, key moments an
 - A room is a five-character code kept by one Netlify Function (`/api/room`) in Netlify Blobs for 24 hours. No accounts.
 - Each stroke or throw travels as its aim, its power and the lie it left. The other phones replay it, then take the sender's lie as the
   truth, so small differences between phones cannot build up.
+- A phone's moves reach the room one at a time, in the order they were made, also after a dropped connection. A move the room has
+  already played on past is dropped, and the room's own moves put that phone right.
 - Closing the page and coming back on the same phone walks straight back into the match.
+- Croquet bots: in a Teams game a bot plays every seat nobody took, and in any croquet match a bot takes the ball of a player who
+  leaves. One phone plays all the bots: the lowest seat that still has a person in it. The player who left sees
+  "Your croquet match is still going" on the home screen and can take the ball back with Rejoin your match.
+- Croquet rules carry a version number (`sims/common/version.js`). A phone on an older page is told to reload, and a room started
+  under older rules is not carried on.
 
 ## Layout
 
@@ -37,8 +47,9 @@ Distances show in feet and inches, speeds in mph. The scoreboard, key moments an
 | `lib/units.js` | Metres and m/s inside, ft/in and mph on screen |
 | `sims/common/world.js` | Deterministic ball physics: flight, roll, slope, collisions, wickets, stakes, boards |
 | `sims/bocce/` | `rules.js` (in/out turn engine, scoring), `court.js`, `game.js` (3D) |
-| `sims/croquet/` | `rules.js` (strokes, roquet, deadness), `course.js` (graded lawn, wicket order), `game.js` (3D) |
-| `test/` | Unit tests for units, both rule engines and the physics |
+| `sims/croquet/` | `rules.js` (shots, the choice after a hit, once per turn, partners, doubles, out), `course.js` (the lawns, the curb, wicket order), `shots.js` (placing a ball, the two sends, playing a move), `bot.js` (how a bot picks its shot), `stance.js` (how the striker stands and swings), `summary.js` (the round card), `game.js` (3D) |
+| `scripts/` | `build.mjs` (the production build), `dev-server.mjs` (local server with rooms), `preview.html` (one game on a bare page, for scripted checks) |
+| `test/` | Unit tests for units, both rule engines, the croquet shots and bot, the room server and its client, and the physics |
 
 ## Commands
 
@@ -48,7 +59,9 @@ npm ci
 npm run check        # lint, typecheck, tests, production build into dist\
 ```
 
-Local preview with rooms working: `netlify dev --port 8888 --dir .` and open http://localhost:8888/ (use http://127.0.0.1:8888/ in a second tab to act as a second phone).
+Local preview with rooms working, nothing to sign in to: `npm run dev` and open http://127.0.0.1:8888/ (use http://localhost:8888/ in a
+second tab to act as a second phone, and a private window for a third). It runs the real room function with the rooms kept in memory,
+answers this computer only, and forgets the rooms when it stops. `netlify dev --port 8888 --dir .` still works too.
 
 ## Release
 

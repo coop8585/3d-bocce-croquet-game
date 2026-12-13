@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, resolveStroke, chooseCroquet, target, targetName, wicketsRun, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
-import { SEQ, WICKETS } from '../sims/croquet/course.js';
+import { newMatch, resolveStroke, chooseAfterHit, target, targetName, wicketsRun, partnerOf, teams, OPTIONS, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
+import { SEQ, WICKETS, COLORS } from '../sims/croquet/course.js';
 
 const gate = (ball, g, dir) => ({ type: 'gate', ball, gate: g, dir });
 const hit = (a, b) => ({ type: 'hit', a, b });
 const post = (ball, p) => ({ type: 'post', ball, post: p });
+/** Send these balls to the far stake in this order (whoever's turn it is), then hand the turn back to ball 0 with one shot. */
+const ranked = (s, ids) => { for (const id of ids) { s.players[id].next = 7; resolveStroke(s, [post(id, 'turn')]); s.turn = 0; s.strokes = 1; s.phase = 'stroke'; } };
 
 test('the course: nine wickets, fourteen wicket points and two stakes in order', () => {
   assert.equal(WICKETS.length, 9);
@@ -13,12 +15,24 @@ test('the course: nine wickets, fourteen wicket points and two stakes in order',
   assert.deepEqual(SEQ.filter(t => t.type === 'stake').map(t => t.post), ['turn', 'start']);
   assert.equal(SEQ[7].post, 'turn'); assert.equal(SEQ[15].post, 'start');
 });
-test('rotation is Blue, Red, Black, Yellow and a turn is one stroke', () => {
+test('eight colours in order, each with a text colour that reads on it', () => {
+  assert.deepEqual(COLORS.map(c => c.name), ['Blue', 'Red', 'Black', 'Yellow', 'Green', 'Orange', 'Purple', 'Pink']);
+  assert.equal(new Set(COLORS.map(c => c.hex)).size, 8);
+  for (const c of COLORS) assert.match(c.ink, /^#(ffffff|15211a)$/);
+  assert.equal(COLORS[3].ink, '#15211a'); assert.equal(COLORS[2].ink, '#ffffff');
+});
+test('rotation follows the colours and a turn is one shot', () => {
   const s = newMatch({ count: 4 });
   assert.deepEqual(s.players.map(p => p.color), ['Blue', 'Red', 'Black', 'Yellow']);
   for (const who of [0, 1, 2, 3, 0]) { assert.equal(s.turn, who); assert.equal(s.strokes, 1); assert.equal(resolveStroke(s, []).turnOver, true); }
+  assert.deepEqual(newMatch({ count: 8 }).players.map(p => p.color), COLORS.map(c => c.name));
+  assert.equal(newMatch({ count: 12 }).players.length, 8);
+  assert.equal(newMatch({ count: 4 }).mode, 'race'); assert.equal(newMatch({ count: 4, mode: 'teams' }).mode, 'teams');
 });
-test('running the next wicket the right way earns one stroke; two wickets earn two', () => {
+test('the options after a hit are foot, roll, mallet and lie', () => {
+  assert.deepEqual(OPTIONS, ['foot', 'roll', 'mallet', 'lie']);
+});
+test('running the next wicket the right way earns one shot; two wickets earn two', () => {
   const s = newMatch({ count: 2 });
   let r = resolveStroke(s, [gate(0, 'w1', 1)]);
   assert.equal(r.wickets, 1); assert.equal(s.turn, 0); assert.equal(s.strokes, 1); assert.equal(targetName(s), 'Wicket 2');
@@ -32,105 +46,141 @@ test('the wrong wicket or the wrong direction earns nothing', () => {
   const t = newMatch({ count: 2 });
   assert.equal(resolveStroke(t, [gate(0, 'w1', -1)]).turnOver, true); assert.equal(t.players[0].next, 0);
 });
-test('roquet: two strokes, croquet then continuation', () => {
-  const s = newMatch({ count: 2 });
-  const r = resolveStroke(s, [hit(0, 1)]);
-  assert.equal(r.roquet, 1); assert.equal(s.phase, 'croquet'); assert.equal(s.strokes, 2);
-  assert.equal(chooseCroquet(s, 'croquet'), 1); assert.equal(s.croquetShot, true);
-  assert.equal(resolveStroke(s, [hit(0, 1)]).turnOver, false);     // the croquet stroke moves both: no new roquet (dead)
-  assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
-  assert.equal(resolveStroke(s, []).turnOver, true); assert.equal(s.turn, 1);
-});
-test('the quick option: a mallet head away leaves the continuation stroke only', () => {
-  const s = newMatch({ count: 2 });
-  resolveStroke(s, [hit(1, 0)]);
-  chooseCroquet(s, 'mallet');
-  assert.equal(s.strokes, 1); assert.equal(s.croquetShot, false); assert.equal(s.phase, 'stroke');
-});
-test('deadness: one roquet per ball per turn, cleared by running the next wicket', () => {
-  const s = newMatch({ count: 3 });
-  resolveStroke(s, [hit(0, 1)]); chooseCroquet(s, 'croquet');
-  let r = resolveStroke(s, [hit(0, 1), hit(0, 2)]);                // dead on 1, alive on 2
-  assert.equal(r.roquet, 2); assert.deepEqual(s.dead, [1, 2]);
-  chooseCroquet(s, 'croquet');
-  r = resolveStroke(s, [gate(0, 'w1', 1)]);                        // wicket: deadness cleared, wicket stroke replaces the continuation
-  assert.deepEqual(s.dead, []); assert.equal(s.strokes, 1);
-  r = resolveStroke(s, [hit(0, 1)]);
-  assert.equal(r.roquet, 1);
-});
-test('a wicket and then a roquet in one stroke: the wicket counts and the roquet is live', () => {
-  const s = newMatch({ count: 2 });
-  resolveStroke(s, [hit(0, 1)]); chooseCroquet(s, 'mallet');
-  const r = resolveStroke(s, [gate(0, 'w1', 1), hit(0, 1)]);
-  assert.equal(r.wickets, 1); assert.equal(r.roquet, 1); assert.equal(s.strokes, 2); assert.equal(s.players[0].next, 1);
-});
-test('deadness ends with the turn', () => {
-  const s = newMatch({ count: 2 });
-  resolveStroke(s, [hit(0, 1)]); chooseCroquet(s, 'mallet'); resolveStroke(s, []);
-  assert.equal(s.turn, 1); assert.deepEqual(s.dead, []);
-});
-test('another ball knocked through its wicket scores the point but no stroke', () => {
+test('another ball knocked through its wicket scores the point but no shot', () => {
   const s = newMatch({ count: 2 });
   const r = resolveStroke(s, [gate(1, 'w1', 1)]);
   assert.deepEqual(r.others, [1]); assert.equal(s.players[1].next, 1); assert.equal(r.turnOver, true);
 });
-test('the turning stake earns a stroke; the finishing stake wins', () => {
-  const s = newMatch({ count: 2 });
-  s.players[0].next = 7;
-  assert.equal(target(s).post, 'turn'); assert.equal(targetName(s), 'Turning stake');
-  let r = resolveStroke(s, [post(0, 'turn')]);
-  assert.equal(r.stake, 'turn'); assert.equal(s.strokes, 1); assert.equal(s.turn, 0); assert.equal(targetName(s), 'Wicket 8');
-  s.players[0].next = 15; assert.equal(wicketsRun(s.players[0]), 14); assert.equal(targetName(s), 'Finishing stake');
-  r = resolveStroke(s, [post(0, 'start')]);
-  assert.equal(s.winner, 0); assert.equal(s.phase, 'over'); assert.deepEqual(r.finished, [0]);
-});
-test('hitting the finishing stake early does nothing', () => {
+test('hitting the home stake early does nothing', () => {
   const s = newMatch({ count: 2 });
   resolveStroke(s, [post(0, 'start')]);
   assert.equal(s.winner, null); assert.equal(s.players[0].next, 0);
 });
-
-test('the croquet stroke itself is not a new roquet on the same ball, even after a wicket cleared deadness', async () => {
-  const R = await import('../sims/croquet/rules.js');
-  const s = R.newMatch({ names: ['A', 'B', 'C'], count: 3 });
-  s.players.forEach(p => { p.inPlay = true; });
-  // wicket 1, then a roquet on B in the same stroke: deadness was cleared before the roquet, B is dead after it
-  let r = R.resolveStroke(s, [{ type: 'gate', ball: 0, gate: 'w1', dir: 1 }, { type: 'hit', a: 0, b: 1 }]);
-  assert.equal(r.roquet, 1); assert.deepEqual(s.dead, [1]);
-  R.chooseCroquet(s, 'croquet');
-  r = R.resolveStroke(s, [{ type: 'hit', a: 0, b: 1 }]);
-  assert.equal(r.roquet, null); assert.equal(s.phase, 'stroke'); assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
-});
-test('a wicket run after the roquet in the same stroke does not count, and the ball stays dead', async () => {
-  const R = await import('../sims/croquet/rules.js');
-  const s = R.newMatch({ names: ['A', 'B'], count: 2 });
-  s.players.forEach(p => { p.inPlay = true; });
-  const r = R.resolveStroke(s, [{ type: 'hit', a: 0, b: 1 }, { type: 'gate', ball: 0, gate: 'w1', dir: 1 }]);
-  assert.equal(r.roquet, 1); assert.equal(r.wickets, 0); assert.equal(s.players[0].next, 0); assert.deepEqual(s.dead, [1]);
-  R.chooseCroquet(s, 'croquet');
-  // in the croquet stroke the striker runs wicket 1 and then runs into a third ball: there is none, so one bonus stroke
-  const r2 = R.resolveStroke(s, [{ type: 'hit', a: 0, b: 1 }, { type: 'gate', ball: 0, gate: 'w1', dir: 1 }]);
-  assert.equal(r2.roquet, null); assert.equal(r2.wickets, 1); assert.equal(s.strokes, 1); assert.deepEqual(s.dead, []);
-});
-test('a third live ball hit during the croquet stroke is a roquet', async () => {
-  const R = await import('../sims/croquet/rules.js');
-  const s = R.newMatch({ names: ['A', 'B', 'C'], count: 3 });
-  s.players.forEach(p => { p.inPlay = true; });
-  R.resolveStroke(s, [{ type: 'hit', a: 0, b: 1 }]); R.chooseCroquet(s, 'croquet');
-  const r = R.resolveStroke(s, [{ type: 'hit', a: 0, b: 1 }, { type: 'hit', a: 2, b: 0 }]);
-  assert.equal(r.roquet, 2); assert.equal(s.phase, 'croquet'); assert.deepEqual(s.dead, [1, 2]);
+test('the far stake earns a shot', () => {
+  const s = newMatch({ count: 2 });
+  s.players[0].next = 7;
+  assert.equal(target(s).post, 'turn');
+  const r = resolveStroke(s, [post(0, 'turn')]);
+  assert.equal(r.stake, 'turn'); assert.equal(s.strokes, 1); assert.equal(s.turn, 0); assert.equal(targetName(s), 'Wicket 8');
+  s.players[0].next = 15; assert.equal(wicketsRun(s.players[0]), 14);
 });
 
-// ---- doubles and rounds ----
-const home = (s, ...ids) => ids.forEach(i => { s.players[i].next = SEQ.length - 1; });   // on the finishing stake
+test('a hit gives one thing: the four options, then one shot', () => {
+  const s = newMatch({ count: 2 });
+  const r = resolveStroke(s, [hit(0, 1)]);
+  assert.equal(r.hit, 1); assert.equal(s.phase, 'choose'); assert.deepEqual(s.pending, { ball: 1 });
+  assert.equal(chooseAfterHit(s, 'lie'), 1);
+  assert.equal(s.phase, 'stroke'); assert.equal(s.strokes, 1); assert.equal(s.send, null);
+  assert.equal(resolveStroke(s, []).turnOver, true); assert.equal(s.turn, 1);
+});
+test('choosing needs a hit to choose after, and one of the four options', () => {
+  const s = newMatch({ count: 2 });
+  assert.throws(() => chooseAfterHit(s, 'lie'));
+  resolveStroke(s, [hit(0, 1)]);
+  assert.throws(() => chooseAfterHit(s, 'croquet'));
+  assert.throws(() => resolveStroke(s, []));   // a shot cannot be scored while the choice is waiting
+});
+test('a foot-on send is the shot: the turn ends, and the sent ball keeps what it scores', () => {
+  const s = newMatch({ count: 2 });
+  resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'foot');
+  assert.deepEqual(s.send, { kind: 'foot', ball: 1 });
+  const r = resolveStroke(s, [gate(1, 'w1', 1)]);
+  assert.deepEqual(r.others, [1]); assert.equal(s.players[1].next, 1); assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
+  assert.equal(s.send, null);
+});
+test('a no-foot send: touching the sent ball is not a new hit, the striker\'s own wicket still earns a shot', () => {
+  const s = newMatch({ count: 2 });
+  resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'roll');
+  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w1', 1)]);
+  assert.equal(r.hit, null); assert.equal(r.wickets, 1); assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
+});
+test('each ball once per turn: a second ball counts, the same ball does not, and a wicket does not reset it', () => {
+  const s = newMatch({ count: 3 });
+  resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'lie');
+  assert.equal(resolveStroke(s, [hit(0, 2)]).hit, 2); assert.deepEqual(s.hit, [1, 2]);
+  chooseAfterHit(s, 'lie');
+  resolveStroke(s, [gate(0, 'w1', 1)]); assert.deepEqual(s.hit, [1, 2]);
+  const r = resolveStroke(s, [hit(0, 1)]);
+  assert.equal(r.hit, null); assert.equal(r.turnOver, true); assert.deepEqual(s.hit, []);   // cleared with the turn
+});
+test('wickets then a hit in one shot: the wickets count and the buttons replace the shots left', () => {
+  const s = newMatch({ count: 2 });
+  const r = resolveStroke(s, [gate(0, 'w1', 1), gate(0, 'w2', 1), hit(0, 1)]);
+  assert.equal(r.wickets, 2); assert.equal(s.players[0].next, 2); assert.equal(s.phase, 'choose');
+  chooseAfterHit(s, 'mallet'); assert.equal(s.strokes, 1);
+});
+test('a hit then a wicket in one shot: the wicket does not count', () => {
+  const s = newMatch({ count: 2 });
+  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w1', 1)]);
+  assert.equal(r.wickets, 0); assert.equal(s.players[0].next, 0); assert.equal(r.hit, 1);
+});
+test('a ball hit and put out in the same shot leaves one plain shot and no buttons', () => {
+  const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [1, 0, 2, 3]);
+  s.players[1].next = 15;
+  const r = resolveStroke(s, [hit(0, 1), post(1, 'start')]);
+  assert.deepEqual(r.out, [1]); assert.equal(s.players[1].finished, true);
+  assert.equal(s.phase, 'stroke'); assert.equal(s.pending, null); assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
+});
+test('partners: first with last, second with second-to-last, certain as soon as they can be', () => {
+  const six = newMatch({ count: 6, mode: 'teams' });
+  ranked(six, [2, 0, 5]); assert.deepEqual(teams(six), []); assert.equal(partnerOf(six, 5), null);
+  ranked(six, [3]); assert.deepEqual(teams(six), [[5, 3]]); assert.equal(partnerOf(six, 2), null);
+  ranked(six, [1]); assert.deepEqual(teams(six), [[2, 4], [0, 1], [5, 3]]);
+  assert.equal(partnerOf(six, 4), 2); assert.equal(six.players[4].rank, null);   // the last ball is paired before it gets there
+  const four = newMatch({ count: 4, mode: 'teams' });
+  ranked(four, [3, 1]); assert.deepEqual(teams(four), []);
+  ranked(four, [0]); assert.deepEqual(teams(four), [[3, 2], [1, 0]]);
+  const eight = newMatch({ count: 8, mode: 'teams' });
+  ranked(eight, [0, 1, 2, 3, 4]); assert.deepEqual(teams(eight), [[3, 4]]);
+  ranked(eight, [5]); assert.equal(teams(eight).length, 2);
+  ranked(eight, [6]); assert.equal(teams(eight).length, 4);
+  assert.equal(partnerOf(newMatch({ count: 2 }), 0), null);   // a race has no partners
+});
+test('two balls at the far stake in one shot rank in the order it happened; a knocked ball earns its owner no shot', () => {
+  const s = newMatch({ count: 4, mode: 'teams' });
+  s.players[2].next = 7; s.players[3].next = 7;
+  const r = resolveStroke(s, [post(3, 'turn'), post(2, 'turn')]);
+  assert.deepEqual(r.ranked, [3, 2]); assert.deepEqual(s.order, [3, 2]); assert.equal(s.players[3].rank, 0); assert.equal(s.players[2].rank, 1);
+  assert.equal(r.turnOver, true); assert.equal(s.players[3].next, 8);
+});
+test('teams: the home stake puts you out, your turn ends, play skips you, and one partner out is not a win', () => {
+  const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [0, 1, 2, 3]);   // pairs [0,3] and [1,2]
+  s.players[0].next = 15;
+  const r = resolveStroke(s, [post(0, 'start')]);
+  assert.deepEqual(r.out, [0]); assert.equal(s.phase, 'stroke'); assert.equal(s.winner, null); assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
+  resolveStroke(s, []); resolveStroke(s, []); resolveStroke(s, []);
+  assert.equal(s.turn, 1);   // 2, 3, then past 0 (out) back to 1
+});
+test('teams: both partners out wins, and an opponent can put you out', () => {
+  const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [0, 1, 2, 3]);
+  s.players[0].next = 16; s.players[0].finished = true; s.players[3].next = 15;
+  s.turn = 1;
+  const r = resolveStroke(s, [post(3, 'start')]);   // player 1 knocks 3 into the home stake
+  assert.deepEqual(r.out, [3]); assert.deepEqual(s.winner, [0, 3]); assert.equal(s.phase, 'over');
+});
+test('race: first to the home stake wins', () => {
+  const s = newMatch({ count: 2 }); s.players[0].next = 15;
+  const r = resolveStroke(s, [post(0, 'start')]);
+  assert.deepEqual(s.winner, [0]); assert.equal(s.phase, 'over'); assert.deepEqual(r.out, [0]);
+});
+test('names and size: Far stake, Home stake, and eight players fit a move', () => {
+  const s = newMatch({ count: 8, mode: 'teams', names: Array(8).fill('Fourteen chars') });
+  s.players[0].next = 7; assert.equal(targetName(s), 'Far stake');
+  s.players[0].next = 15; assert.equal(targetName(s), 'Home stake');
+  assert.ok(JSON.stringify(s).length < 3000);
+});
 
-test('doubles flag by player count, sides and names', () => {
+// ---- doubles (a race of four) and rounds ----
+const home = (s, ...ids) => ids.forEach(i => { s.players[i].next = SEQ.length - 1; });   // on the home stake
+
+test('doubles: a race of four and nothing else; sides and names', () => {
   for (const [n, d] of [[1, false], [2, false], [3, false], [4, true]]) assert.equal(newMatch({ count: n }).doubles, d);
+  for (const n of [4, 6, 8]) assert.equal(newMatch({ count: n, mode: 'teams' }).doubles, false);   // teams find their partners at the far stake
   const s = newMatch({ count: 4 }), i = newMatch({ count: 3 });
   assert.equal(s.round, 1); assert.equal(s.winSide, null);
   assert.deepEqual(SIDES, [[0, 2], [1, 3]]);
   assert.deepEqual([0, 1, 2, 3].map(id => sideOf(s, id)), [0, 1, 0, 1]);
-  assert.equal(sideOf(i, 1), null);
+  assert.equal(sideOf(i, 1), null); assert.equal(sideOf(newMatch({ count: 4, mode: 'teams' }), 1), null);
   assert.equal(sideName(s, 0), 'Blue & Black'); assert.equal(sideName(s, 1), 'Red & Yellow');
 });
 test('standings: sides in doubles, players otherwise, sorted by wickets, stable by id', () => {
@@ -147,25 +197,37 @@ test('standings: sides in doubles, players otherwise, sorted by wickets, stable 
   assert.deepEqual(st[0], { side: null, ids: [0], name: 'A', wickets: 14, home: 1 });
   assert.equal(st[2].home, 0);
 });
-test('doubles: roquet on a partner gives two strokes', () => {
+test('standings in teams: every ball alone until all the partners are set, then the pairs', () => {
+  const s = newMatch({ count: 6, mode: 'teams' });
+  s.players[4].next = 2;
+  assert.deepEqual(standings(s).map(r => r.ids), [[4], [0], [1], [2], [3], [5]]);
+  ranked(s, [0, 1, 2, 3]);                                           // one of the three pairs is certain (third with fourth): still every ball alone
+  assert.equal(teams(s).length, 1); assert.equal(standings(s).length, 6);
+  ranked(s, [4]);                                                    // 5 can only be last: 0 & 5, 1 & 4, 2 & 3
+  const st = standings(s);
+  assert.deepEqual(st.map(r => r.ids), [[1, 4], [2, 3], [0, 5]]);    // 14 wickets each, in the order of their places; then 7 (5 has run none)
+  assert.deepEqual(st[1], { side: 2, ids: [2, 3], name: 'Black & Yellow', wickets: 14, home: 0 });
+  assert.deepEqual(st[2], { side: 0, ids: [0, 5], name: 'Blue & Orange', wickets: 7, home: 0 });
+});
+test('doubles: a hit on a partner gives the four options, like any ball', () => {
   const s = newMatch({ count: 4 });
   const r = resolveStroke(s, [hit(0, 2)]);
-  assert.equal(r.roquet, 2); assert.equal(s.phase, 'croquet'); assert.equal(s.strokes, 2);
+  assert.equal(r.hit, 2); assert.equal(s.phase, 'choose'); assert.equal(s.strokes, 1);
 });
-test('doubles: one partner home is out of play, the turn ends, later turns skip them, match goes on', () => {
+test('doubles: one partner home is out, the turn ends, later turns skip them, the match goes on', () => {
   const s = newMatch({ count: 4 });
   home(s, 0); s.strokes = 2;
   const r = resolveStroke(s, [post(0, 'start')]);
-  assert.deepEqual(r.finished, [0]); assert.deepEqual(r.outOfPlay, [0]);
+  assert.deepEqual(r.out, [0]);
   assert.equal(r.turnOver, true); assert.equal(s.phase, 'stroke'); assert.equal(s.winner, null); assert.equal(s.winSide, null);
   assert.equal(s.turn, 1);
   for (const who of [2, 3, 1, 2]) { resolveStroke(s, []); assert.equal(s.turn, who); }   // 0 is never up again
 });
-test('doubles: a ball knocked home by someone else is out of play too', () => {
+test('doubles: a ball knocked home by someone else is out too', () => {
   const s = newMatch({ count: 4 });
   home(s, 2);
   const r = resolveStroke(s, [post(2, 'start')]);
-  assert.deepEqual(r.outOfPlay, [2]); assert.equal(s.players[2].finished, true); assert.equal(s.phase, 'stroke');
+  assert.deepEqual(r.out, [2]); assert.equal(s.players[2].finished, true); assert.equal(s.phase, 'stroke');
   assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
 });
 test('doubles: both partners home ends the match for that side', () => {
@@ -173,14 +235,14 @@ test('doubles: both partners home ends the match for that side', () => {
   home(s, 0, 2); s.players[0].finished = true;                       // Blue already home
   s.turn = 2;
   const r = resolveStroke(s, [post(2, 'start')]);
-  assert.equal(s.phase, 'over'); assert.equal(s.winSide, 0); assert.equal(s.winner, 2);
-  assert.deepEqual(r.outOfPlay, []); assert.equal(r.turnOver, true);
+  assert.equal(s.phase, 'over'); assert.equal(s.winSide, 0); assert.deepEqual(s.winner, [0, 2]);
+  assert.deepEqual(r.out, [2]); assert.equal(r.turnOver, true);
 });
-test('doubles: both partners home in one stroke, the last one completes the side', () => {
+test('doubles: both partners home in one shot, the last one completes the side', () => {
   const s = newMatch({ count: 4 });
   home(s, 0, 2);
   const r = resolveStroke(s, [post(2, 'start'), post(0, 'start')]);
-  assert.equal(s.winSide, 0); assert.equal(s.winner, 0); assert.equal(s.phase, 'over'); assert.deepEqual(r.outOfPlay, []);
+  assert.equal(s.winSide, 0); assert.deepEqual(s.winner, [0, 2]); assert.equal(s.phase, 'over'); assert.deepEqual(r.out, [2, 0]);
 });
 test('doubles: an opponent getting home alone does not end the match', () => {
   const s = newMatch({ count: 4 });
@@ -188,24 +250,32 @@ test('doubles: an opponent getting home alone does not end the match', () => {
   resolveStroke(s, []);                                              // Blue's turn passes
   const r = resolveStroke(s, [post(1, 'start')]);
   assert.equal(s.phase, 'stroke'); assert.equal(s.winner, null); assert.equal(s.winSide, null);
-  assert.deepEqual(r.outOfPlay, [1]);
+  assert.deepEqual(r.out, [1]);
 });
-test('a finished ball can never be roqueted', () => {
+test('a ball that is out can never be hit, and a ball that goes out cannot hit another on its way', () => {
   const s = newMatch({ count: 4 });
   s.players[2].finished = true;
-  assert.equal(resolveStroke(s, [hit(0, 2)]).roquet, null);
+  assert.equal(resolveStroke(s, [hit(0, 2)]).hit, null);
+  const d = newMatch({ count: 4 }); home(d, 0);
+  const r = resolveStroke(d, [post(0, 'start'), hit(0, 1)]);
+  assert.equal(r.hit, null); assert.deepEqual(d.hit, []); assert.equal(d.turn, 1);
 });
-test('individual play: first ball home wins and winSide stays null', () => {
+test('three players: first ball home wins and winSide stays null', () => {
   const s = newMatch({ count: 3 });
   home(s, 0);
   const r = resolveStroke(s, [post(0, 'start')]);
-  assert.equal(s.winner, 0); assert.equal(s.winSide, null); assert.equal(s.phase, 'over'); assert.deepEqual(r.outOfPlay, []);
+  assert.deepEqual(s.winner, [0]); assert.equal(s.winSide, null); assert.equal(s.phase, 'over'); assert.deepEqual(r.out, [0]);
 });
-test('round counter increments when the turn order wraps, for 1 to 4 players', () => {
-  for (const n of [1, 2, 3, 4]) {
-    const s = newMatch({ count: n });
-    for (let i = 0; i < n - 1; i++) { endTurn(s); assert.equal(s.round, 1, `${n} players mid-round`); }
-    endTurn(s); assert.equal(s.round, 2, `${n} players wrap`);
+test('teams of four are not doubles: the partners come from the far stake, and winSide stays null', () => {
+  const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [0, 1, 2, 3]);   // 0 & 3, 1 & 2
+  home(s, 0, 2); resolveStroke(s, [post(0, 'start'), post(2, 'start')]);      // Blue and Black out: they are not partners here
+  assert.equal(s.winner, null); assert.equal(s.winSide, null); assert.equal(s.phase, 'stroke');
+});
+test('round counter increments when the turn order wraps, for 1 to 8 balls', () => {
+  for (const [n, mode] of [[1, 'race'], [2, 'race'], [3, 'race'], [4, 'race'], [6, 'teams'], [8, 'teams']]) {
+    const s = newMatch({ count: n, mode });
+    for (let i = 0; i < n - 1; i++) { endTurn(s); assert.equal(s.round, 1, `${n} balls mid-round`); }
+    endTurn(s); assert.equal(s.round, 2, `${n} balls wrap`);
     for (let i = 0; i < n; i++) endTurn(s);
     assert.equal(s.round, 3);
   }
@@ -222,33 +292,50 @@ test('round counter with a finished player skipped, and with an old snapshot', (
 
 // ---- Brad and Cooper's dogs ----
 const LOOKS2 = ['polo', 'brad'];
-/** Play one turn for whoever is up: a plain stroke that earns nothing, or a bonus first when bonus > 0. */
+/** Play one turn for whoever is up: a plain shot that earns nothing, or a wicket first when bonus > 0. */
 function playTurn(s, bonus = 0) {
-  if (bonus) resolveStroke(s, [gate(s.turn, SEQ[s.players[s.turn].next].gate, SEQ[s.players[s.turn].next].dir)]);   // a wicket: one more stroke
+  if (bonus) resolveStroke(s, [gate(s.turn, SEQ[s.players[s.turn].next].gate, SEQ[s.players[s.turn].next].dir)]);   // a wicket: one more shot
   resolveStroke(s, []);
 }
-test('Brad: turns are counted per player as they begin, and bonus strokes do not move the count', () => {
+test('Brad: turns are counted per player as they begin, and bonus shots do not move the count', () => {
   const s = newMatch({ names: ['Ann', 'Brad'] });
   assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 0]);
   playTurn(s, 1); assert.equal(s.turn, 1); assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 1]);   // Ann ran a wicket: still one turn
   playTurn(s, 1); playTurn(s); assert.deepEqual(s.players.map(p => p.turnsBegun), [2, 2]);
 });
-test('Brad: in the backyard his 3rd and 13th turns are lost before a stroke, and nobody else\'s are', () => {
+test('Brad: in the backyard his 3rd and 13th turns are lost before a shot, and nobody else\'s are', () => {
   const s = newMatch({ names: ['Ann', 'Brad'] }), hits = [];
   for (let n = 0; n < 60 && s.players[1].turnsBegun <= 14; n++) {
-    if (dogMess(s, LOOKS2, 'yard')) { hits.push([s.turn, s.players[s.turn].turnsBegun]); const before = s.strokesPlayed; forfeitTurn(s); assert.equal(s.strokesPlayed, before, 'no stroke taken'); assert.equal(s.turn, 0, 'play passes on'); continue; }
+    if (dogMess(s, LOOKS2, 'yard')) { hits.push([s.turn, s.players[s.turn].turnsBegun]); const before = s.strokesPlayed; forfeitTurn(s); assert.equal(s.strokesPlayed, before, 'no shot taken'); assert.equal(s.turn, 0, 'play passes on'); continue; }
     playTurn(s, n % 3 === 0 ? 1 : 0);
   }
   assert.deepEqual(hits, DOG_TURNS.map(t => [1, t]));
 });
-test('Brad: never on the beach club, never for another look, and not once a stroke has been played', () => {
+test('Brad: never on the beach club, never for another look, and not once a shot has been played', () => {
   const s = newMatch({ names: ['Ann', 'Brad'] });
   while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
   assert.equal(dogMess(s, LOOKS2, 'yard'), true);
   assert.equal(dogMess(s, LOOKS2, 'turf'), false); assert.equal(dogMess(s, ['polo', 'haus'], 'yard'), false);
   s.turnStrokes = 1; assert.equal(dogMess(s, LOOKS2, 'yard'), false); assert.throws(() => forfeitTurn(s));
 });
-test('Brad: a turn skipped because his doubles ball is home is not counted', () => {
+test('Brad: the choice after a hit, and the shot that follows it, are still the same turn', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
+  resolveStroke(s, [hit(1, 0)]); assert.equal(dogMess(s, LOOKS2, 'yard'), false);   // choosing
+  chooseAfterHit(s, 'lie'); assert.equal(s.phase, 'stroke'); assert.equal(dogMess(s, LOOKS2, 'yard'), false);
+  assert.throws(() => forfeitTurn(s));
+});
+test('Brad: a turn skipped because his ball is out is not counted, in doubles and in teams', () => {
   const s = newMatch({ names: ['A', 'B', 'C', 'D'] });
   s.players[1].finished = true; endTurn(s); assert.equal(s.turn, 2); assert.equal(s.players[1].turnsBegun, 0);
+  const t = newMatch({ count: 6, mode: 'teams' });
+  t.players[1].finished = true; endTurn(t); assert.equal(t.turn, 2); assert.deepEqual(t.players.map(p => p.turnsBegun), [1, 0, 1, 0, 0, 0]);
+});
+test('doubles: each ball\'s partner is the other ball of its side, from the first shot; a race of two or three has no partners', () => {
+  const d = newMatch({ count: 4 });
+  assert.deepEqual([0, 1, 2, 3].map(id => partnerOf(d, id)), [2, 3, 0, 1]);
+  d.players[2].finished = true;   // a partner who is home is still the partner
+  assert.equal(partnerOf(d, 0), 2);
+  assert.deepEqual(teams(d), [], 'the pairs made at the far stake are for Teams alone');
+  for (const count of [2, 3]) { const r = newMatch({ count }); for (let id = 0; id < count; id++) assert.equal(partnerOf(r, id), null); }
 });

@@ -3,11 +3,12 @@
 // (kept small so the 3D view fills the phone), the drawer for everything secondary, and the finger gestures.
 import { Stage } from './lib/stage.js';
 import { LOOKS, LOOK_ORDER } from './lib/figure.js';
-import { api, RoomSession, saveSeat, loadSeat, clearSeat, inviteLink } from './lib/net.js';
+import { api, RoomSession, Outbox, saveSeat, loadSeat, clearSeat, inviteLink } from './lib/net.js';
 import { createBocce, TEAMS } from './sims/bocce/game.js';
 import { createCroquet } from './sims/croquet/game.js';
 import { COLORS } from './sims/croquet/course.js';
 import { COURTS, cleanCourt, courtOf } from './sims/common/courts.js';
+import { CROQUET_VERSION } from './sims/common/version.js';
 import { heroStyle } from './lib/portraits.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -18,9 +19,11 @@ const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k));
 export const CREDITS = { author: 'Matthew Norris', contributors: ['Coop Da Scoop', 'MegaWattMatt'] };
 const GAMES = {
   bocce: { name: 'Bocce', blurb: 'Roll closest to the pallino. First to 11.', local: [2, 4], sizeLabel: n => (n === 2 ? '1 v 1' : '2 v 2') },
-  croquet: { name: 'Croquet', blurb: 'Nine wickets on a graded lawn. First to the stake.', local: [1, 2, 3, 4], sizeLabel: n => (n === 4 ? '2 v 2 doubles' : `${n} player${n === 1 ? '' : 's'}`) },
+  // a Race of four is 2 v 2 doubles; in Teams the number is how many people share the phone (bots take the other balls)
+  croquet: { name: 'Croquet', blurb: 'Nine wickets, partners set at the far stake. Bots fill the empty seats.', local: [1, 2, 3, 4], sizeLabel: (n, teams) => (n === 4 && !teams ? '2 v 2 doubles' : `${n} player${n === 1 ? '' : 's'}`) },
 };
-const DEFAULT_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4'];
+const DEFAULT_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4', 'Player 5', 'Player 6', 'Player 7', 'Player 8'];
+const TEAM_BALLS = [4, 6, 8];   // croquet Teams: how many balls a match can have
 const cleanName = (v, d) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 14) : d);
 const cleanLook = (v, i = 0) => (LOOKS[v] ? v : LOOK_ORDER[i % LOOK_ORDER.length]);
 
@@ -32,10 +35,22 @@ const setup = {
   count: { bocce: 2, croquet: 2, ...(saved.count && typeof saved.count === 'object' ? saved.count : {}) },
   players: DEFAULT_NAMES.map((name, i) => { const p = Array.isArray(saved.players) ? saved.players[i] : null; return { name: cleanName(p && p.name, ''), look: cleanLook(p && p.look, i) }; }),
   sharing: saved.sharing === true,
+  // croquet: Teams (partners set at the far stake, bots in the empty seats) or Race (every player for themselves), and the balls in a Teams match
+  croquetMode: saved.croquetMode === 'race' ? 'race' : 'teams',
+  balls: TEAM_BALLS.includes(saved.balls) ? saved.balls : 4,
   // the court picked for each game (the first court of each until the player picks another)
   court: Object.fromEntries(Object.keys(GAMES).map(id => [id, cleanCourt(id, saved.court && saved.court[id])])),
 };
-for (const id of Object.keys(GAMES)) if (!GAMES[id].local.includes(setup.count[id])) setup.count[id] = 2;
+const teamsPicked = () => setup.game === 'croquet' && setup.croquetMode === 'teams';
+/** How many people can share this phone in the game picked: a Teams match takes one person up to every ball. */
+const localSizes = () => (teamsPicked() ? Array.from({ length: setup.balls }, (_, i) => i + 1) : GAMES[setup.game].local);
+/** The number picked for sharing this phone, brought back in range when the game, the mode or the balls changed under it. */
+function localCount() {
+  const sizes = localSizes(), n = setup.count[setup.game];
+  return sizes.includes(n) ? n : Number.isInteger(n) && n > sizes[sizes.length - 1] ? sizes[sizes.length - 1] : 2;
+}
+/** The bot in a seat nobody took: a character from the cast, named as one. */
+const botPlayer = seat => { const look = LOOK_ORDER[seat % LOOK_ORDER.length]; return { name: `${LOOKS[look].name} (bot)`, look }; };
 const save = () => store.set('sf.setup', setup);
 const me = () => ({ name: cleanName(setup.players[0].name, ''), look: setup.players[0].look });   // a blank name is filled in by the room: Player 1, Player 2, ...
 
@@ -100,7 +115,12 @@ const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria
 function renderHome() {
   if (online) return renderLobby();
   keepPlace(() => {
-    const g = GAMES[setup.game];
+    const g = GAMES[setup.game], away = loadSeat();
+    if (away && away.left) {   // this player walked out of a croquet match that is still being played: a bot has their ball until they come back
+      const still = el('section', 'block still'); still.append(el('p', null, `Your croquet match is still going (room ${away.code}).`));
+      still.append(btn('act wide', 'Rejoin your match', () => rejoin()), btn('link', 'Forget this match', () => { clearSeat(); renderHome(); }));
+      home.append(still);
+    }
     const hero = el('section', 'hero'), copy = el('div', 'hero-copy');
     const h1 = el('h1'); h1.append('Bocce and croquet with friends, wherever they are.'); copy.append(h1);
     copy.append(el('p', 'lede', 'Everyone plays from their own phone. Start a game, text the link, and take your turns from the couch, the porch or three states away.'));
@@ -127,7 +147,16 @@ function renderHome() {
         const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams');
         for (const n of [2, 4]) seg.append(radio(btn(null, n === 2 ? '1 v 1, two phones' : '2 v 2, four phones', () => { setup.bocceSize = n; save(); renderHome(); }), n === setup.bocceSize));
         gs.append(seg);
-      } else gs.append(el('p', 'muted', 'Two to four players; four play doubles, Blue & Black against Red & Yellow. Start once everyone you invited has joined.'));
+      } else {
+        const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams or a race');
+        for (const m of ['teams', 'race']) seg.append(radio(btn(null, m === 'teams' ? 'Teams' : 'Race', () => { setup.croquetMode = m; save(); renderHome(); }), m === setup.croquetMode));
+        gs.append(seg);
+        if (setup.croquetMode === 'teams') {
+          const balls = el('div', 'seg'); balls.setAttribute('role', 'radiogroup'); balls.setAttribute('aria-label', 'How many balls');
+          for (const n of TEAM_BALLS) balls.append(radio(btn(null, `${n} balls`, () => { setup.balls = n; save(); renderHome(); }), n === setup.balls));
+          gs.append(balls, el('p', 'muted', 'Bots fill every seat a friend does not take.'));
+        } else gs.append(el('p', 'muted', 'Two to four players; four play doubles, Blue & Black against Red & Yellow. Start once everyone you invited has joined.'));
+      }
       home.append(gs);
 
       const js = el('section', 'block'); js.append(el('h2', null, 'Got a code from a friend?'));
@@ -139,8 +168,8 @@ function renderHome() {
       // same place, one phone: still here, but not the main way to play
       const d = el('details', 'block same'); d.open = setup.sharing; d.ontoggle = () => { if (setup.sharing !== d.open) { setup.sharing = d.open; save(); } };
       d.append(el('summary', null, 'All in the same place? Share this phone'));
-      const n = setup.count[setup.game], seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'How many players');
-      for (const c of g.local) seg.append(radio(btn(null, g.sizeLabel(c), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
+      const n = localCount(), seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'How many players');
+      for (const c of localSizes()) seg.append(radio(btn(null, g.sizeLabel(c, teamsPicked()), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
       d.append(seg);
       const list = el('div', 'players');
       for (let i = 1; i < n; i++) {
@@ -158,11 +187,16 @@ function renderHome() {
 }
 
 // ---------------------------------------------------------------- rooms: friends on their own phones
-const WHY = { 'no-room': 'That room has closed or the code is wrong.', full: 'That room is already full.', started: 'That match has already started.', network: 'No connection. Check your signal and try again.', 'not-ready': 'Waiting for every seat to fill.' };
+const WHY = { 'no-room': 'That room has closed or the code is wrong.', full: 'That room is already full.', started: 'That match has already started.', network: 'No connection. Check your signal and try again.', 'not-ready': 'Waiting for every seat to fill.',
+  'old-app': 'Reload to get the latest version.', 'old-room': 'The game was updated. Start a new match.' };
 const sayWhy = err => WHY[err && err.code] || 'That did not work. Try again in a moment.';
 async function createRoom() {
   if (busy) return; busy = true; notice = ''; renderHome();
-  try { const seats = setup.game === 'bocce' ? setup.bocceSize : 4; const r = await api.create({ game: setup.game, court: setup.court[setup.game], seats, ...me() }); busy = false; enterRoom(r); }
+  try {
+    // croquet says which game: Teams keeps its 4, 6 or 8 balls (bots take the seats nobody does), a Race has up to four players
+    const croquet = setup.game === 'croquet', seats = !croquet ? setup.bocceSize : setup.croquetMode === 'teams' ? setup.balls : 4;
+    const r = await api.create({ game: setup.game, court: setup.court[setup.game], seats, ...(croquet ? { mode: setup.croquetMode } : {}), ...me() }); busy = false; enterRoom(r);
+  }
   catch (err) { notice = sayWhy(err); }
   busy = false; if (!game) renderHome();
 }
@@ -172,42 +206,63 @@ async function joinRoom(code) {
   catch (err) { notice = sayWhy(err); }
   busy = false; if (!game) renderHome();
 }
-function enterRoom({ code, seat, token, room }) {
-  saveSeat({ code, seat, token }); pending = []; gone = '';
+function enterRoom({ code, seat, token, room, left }) {
+  // a croquet room made under other rules cannot be played from this phone: forget the seat and say so
+  if (room && room.game === 'croquet' && room.v !== CROQUET_VERSION) { clearSeat(); notice = WHY['old-room']; renderHome(); return; }
+  // a player who walked out stays marked as out until the room has heard that they are back (comeBack)
+  saveSeat({ code, seat, token, left: !!left && !!room && !!room.started && Array.isArray(room.bots) && room.bots.includes(seat) }); pending = []; gone = '';
   const session = new RoomSession({ code, seat, token,
     onRoom(r) { if (!online) return; online.room = r; if (r.started && !game) startOnline(); else if (!game) renderLobby(); },
     onEvents(events) {
-      // someone closing the match is the shell's business; everything else is a move for the game
-      const moves = events.filter(e => e.t !== 'left');
-      const left = events.find(e => e.t === 'left');
+      // In bocce someone walking out closes the match, which is the shell's business. In croquet a bot takes their ball,
+      // so leaving and coming back go to the game with the moves, each in its place among them.
+      const croquet = !!online && !!online.room && online.room.game === 'croquet', seatEvent = e => e.t === 'left' || e.t === 'back';
+      let moves = croquet ? events : events.filter(e => e.t !== 'left');
+      if (online) online.heard += moves.filter(e => !seatEvent(e)).length;
+      // The room says this phone's player has walked out, and here they are, in the match (they left and came straight back, and the
+      // word that they left was slow to arrive): say they are back, or a bot keeps their ball.
+      if (croquet && events.filter(e => seatEvent(e) && e.seat === online.seat).map(e => e.t).pop() === 'left') comeBack();
+      // the room names players by seat; in a match with a gap in its seats the game counts them in order instead
+      if (online && online.place) { const at = online.place; moves = moves.map(e => (seatEvent(e) ? { ...e, seat: at[e.seat] } : Number.isInteger(e.by) && at[e.by] !== undefined ? { ...e, by: at[e.by] } : e)); }
+      const left = croquet ? null : events.find(e => e.t === 'left');
       if (left && online) gone = (online.room.players.find(p => p.seat === left.seat) || {}).name || 'A player';
       if (moves.length) { if (game) game.remote(moves); else pending.push(...moves); }
       if (left && gone && game) { hud.log(`${gone} left the match`); hud.banner(null); }   // hud.banner shows who left for as long as that is true
     },
     onError(err) { if (!online) return; if (err && err.code === 'no-room') leaveRoom('That room has closed.'); else if (game && err && err.code === 'network') hud.toast('Connection lost. Trying again.'); } });
-  online = { session, code, seat, token, room };
+  const o = online = { session, code, seat, token, room, heard: 0, outbox: null, returning: false };   // heard: the moves that have come from the room
+  // the moves made here go to the room one at a time, in the order they were made (lib/net.js Outbox); it says when it gives one up
+  o.outbox = new Outbox({ send: ev => session.send(ev), heard: () => o.heard, onDrop(why) {
+    if (online !== o) return;
+    hud.toast(why === 'old-app' || why === 'old-room' ? WHY[why] : why === 'stale' || why === 'not-driver' || why === 'away' ? 'Out of step with the room. Catching up.' : 'Could not reach the room.');
+  } });
   session.start();
   if (room && room.started) startOnline();
 }
 function leaveRoom(why = '') {
+  let keep = null;
   if (online) {
     const o = online, ev = { t: 'left' };
     // walking out of a match (finished or not): tell the others, so they are not left waiting for a turn or a rematch that will not come
     const tell = (n = 0) => o.session.send(ev).catch(err => { if (err && err.code !== 'no-room' && err.code !== 'bad-token' && n < 5) setTimeout(() => tell(n + 1), 1500); });
     if (gone) { /* the match is already over for everyone */ } else if (o.room && o.room.started) tell();
     else api.leave({ code: o.code, token: o.token }).then(r => { if (r && r.left === false) tell(); }, () => {});   // before the start: give the seat back (if the host started in the meantime, say so instead)
-    o.session.stop();
+    // croquet, in the middle of a match: a bot plays on for this player, and the seat is kept so the same person can take it back
+    if (!why && game && game.phase !== 'over' && o.room && o.room.started && o.room.game === 'croquet') keep = { code: o.code, seat: o.seat, token: o.token, left: true };
+    o.session.stop(); o.outbox.stop();
   }
-  online = null; pending = []; gone = ''; clearSeat(); notice = why;
+  online = null; pending = []; gone = ''; if (keep) saveSeat(keep); else clearSeat(); notice = why;
   if (game) quit(); else renderHome();
 }
 function renderLobby() {
   const { room, code, seat } = online, g = GAMES[room.game], hostName = (room.players.find(p => p.seat === 0) || {}).name || 'the host';
-  const need = room.game === 'bocce' ? room.seats : 2, ready = room.players.length >= need;
+  const teams = room.game === 'croquet' && room.mode === 'teams';
+  const need = room.game === 'bocce' ? room.seats : teams ? 1 : 2, ready = room.players.length >= need;   // a Teams host can start alone: bots take the open seats
   keepPlace(() => {
     const top = el('section', 'lobby');
     top.append(el('h1', null, `${g.name} room`));
-    const ct = courtOf(room.game, room.court); top.append(el('p', 'muted court-line', `${ct.name} · ${ct.surface} · ${ct.pace.toLowerCase()}`));
+    const ct = courtOf(room.game, room.court), kind = room.game !== 'croquet' ? '' : teams ? `Teams, ${room.seats} balls · ` : 'Race · ';
+    top.append(el('p', 'muted court-line', `${kind}${ct.name} · ${ct.surface} · ${ct.pace.toLowerCase()}`));
     const c = el('p', 'code', code); c.setAttribute('aria-label', `Room code ${code.split('').join(' ')}`); top.append(c);
     top.append(el('p', 'lede', seat === 0 ? 'Text this link to the people you want to play. They tap it, pick a player and they are in.' : `You are in. ${hostName} starts the match.`));
     const link = inviteLink(code);
@@ -219,11 +274,11 @@ function renderLobby() {
     }));
     top.append(el('p', 'muted link-text', link));
     home.append(top);
-    const seats = el('section', 'block'); seats.append(el('h2', null, room.game === 'bocce' ? `Players (${room.players.length} of ${room.seats})` : `Players (${room.players.length}, up to 4)`));
+    const seats = el('section', 'block'); seats.append(el('h2', null, room.game === 'bocce' ? `Players (${room.players.length} of ${room.seats})` : teams ? `Players (${room.players.length} of ${room.seats}; bots fill the rest)` : `Players (${room.players.length}, up to 4)`));
     const list = el('div', 'rows');
     for (let i = 0; i < room.seats; i++) {
       const p = room.players.find(q => q.seat === i), color = room.game === 'bocce' ? TEAMS[i % 2] : COLORS[i], row = el('div', 'row'), dot = el('span', 'dot'); dot.style.background = color.hex;
-      row.append(dot, el('b', null, p ? p.name : 'Open seat'), el('span', null, p ? [color.name, p.seat === seat ? 'you' : '', p.seat === 0 ? 'host' : ''].filter(Boolean).join(', ') : 'waiting for a friend'));
+      row.append(dot, el('b', null, p ? p.name : 'Open seat'), el('span', null, p ? [color.name, p.seat === seat ? 'you' : '', p.seat === 0 ? 'host' : ''].filter(Boolean).join(', ') : teams ? 'a bot, unless a friend joins' : 'waiting for a friend'));
       if (!p) row.classList.add('open');
       list.append(row);
     }
@@ -240,15 +295,23 @@ async function startRoom() {
   try { const r = await api.start({ code: online.code, token: online.token }); busy = false; if (online) { online.room = r.room; if (!game) startOnline(); } }
   catch (err) { notice = sayWhy(err); busy = false; if (online && !game) renderLobby(); }
 }
-/** A move made on this phone goes to the room; a dropped connection is retried, a move the room has moved past is dropped. */
-function sendMove(event, tries = 0) {
-  if (!online) return;
-  const o = online;
-  o.session.send(event).catch(err => {
-    if (online !== o) return;
-    if (err && err.code === 'stale') { hud.toast('Out of step with the room. Catching up.'); return; }
-    if (tries < 40) setTimeout(() => sendMove(event, tries + 1), 2000); else hud.toast('Could not reach the room.');
-  });
+/** A move made on this phone goes to the room, behind any move still on its way there (the Outbox: a dropped connection is retried,
+ *  a move the room has played on past is dropped). */
+function sendMove(event) { if (online) online.outbox.push(event); }
+/** A bot has this phone's seat (its player walked out, from here or from another phone) and the player is here again: tell the room.
+ *  The game hears it from the room like everyone else, in its place among the moves, so it is not sent as one of this phone's own. */
+function comeBack(o = online, event = null, tries = 0) {
+  if (!event) { if (o.returning) return; o.returning = true; event = { t: 'back', id: `${o.seat}-back-${Date.now().toString(36)}` }; }   // one at a time
+  api.send({ code: o.code, token: o.token, seq: o.session.total, event }).then(
+    () => { o.returning = false; if (online === o) saveSeat({ code: o.code, seat: o.seat, token: o.token }); },
+    err => {
+      if (online !== o) return;
+      if (tries >= 40 || ['old-app', 'old-room', 'no-room', 'bad-token'].includes(err && err.code)) o.returning = false;   // this try is over
+      const code = err && err.code;
+      if (code === 'old-app' || code === 'old-room') hud.toast(WHY[code]);
+      else if (code === 'no-room' || code === 'bad-token') { /* the room is gone: the next poll says so */ }
+      else if (tries < 40) setTimeout(() => comeBack(o, event, tries + 1), 2000); else hud.toast('Could not reach the room.');
+    });
 }
 
 // ---------------------------------------------------------------- the on-court HUD
@@ -263,7 +326,18 @@ const hud = {
   turn(t) { ui.turn.hidden = !t; if (!t) return; ui.turn.textContent = ''; const d = el('span', 'dot'); d.style.background = t.color; ui.turn.append(d, el('b', null, t.name), el('span', null, t.detail)); },
   score(items, sub) {
     ui.score.textContent = '';
-    for (const it of items) { const c = el('span', 'chip'); c.style.setProperty('--c', it.color); c.append(el('i'), el('span', 'chip-name', it.name), el('b', null, String(it.value))); if (it.sub) c.append(el('small', null, it.sub)); ui.score.append(c); }
+    // optional on an item: pair (chips that share a number are drawn joined, in the order given) and tag (a short word after the value)
+    let box = null, boxPair = null;
+    for (const it of items) {
+      const c = el('span', 'chip'); c.style.setProperty('--c', it.color); c.append(el('i'));
+      if (it.name) c.append(el('span', 'chip-name', it.name));
+      c.append(el('b', null, String(it.value)));
+      if (it.sub) c.append(el('small', null, it.sub));
+      if (it.tag) c.append(el('small', 'chip-tag', it.tag));
+      if (it.pair == null) { box = null; boxPair = null; ui.score.append(c); continue; }
+      if (!box || boxPair !== it.pair) { box = el('span', 'pair'); boxPair = it.pair; ui.score.append(box); }
+      box.append(c);
+    }
     data.sub = sub || '';
   },
   hint(text) { ui.hint.textContent = text || ''; ui.hint.hidden = !text; },
@@ -522,31 +596,52 @@ function paintMap() {
   const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); if (data.mapDraw) data.mapDraw(g, w, h);
 }
 ui.mapBtn.onclick = () => { data.mapOn = !data.mapOn; ui.map.hidden = !data.mapOn; ui.mapBtn.setAttribute('aria-pressed', String(data.mapOn)); if (data.mapOn) paintMap(); };
-const leaving = () => !game || gone || game.phase === 'over' || confirm(online ? 'Leave this match? The others cannot finish it without you.' : 'Leave this match?');
+const leaving = () => !game || gone || game.phase === 'over' || confirm(!online ? 'Leave this match?'
+  : online.room && online.room.game === 'croquet' ? 'Leave this match? A bot will play for you, and you can come back.' : 'Leave this match? The others cannot finish it without you.');
 const exit = () => (online ? leaveRoom() : quit());
 $('#btn-quit').onclick = () => { if (leaving()) exit(); };
 
 // ---------------------------------------------------------------- start and stop a match
-function begin(kind, players, net, court) {
+/** more, for croquet: { mode: 'teams' | 'race', bots: the seats a bot plays }. */
+function begin(kind, players, net, court, more = {}) {
   home.hidden = true; play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   if (!stage) stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
   stage.show(); stage.resize();
   data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
   const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court) };
-  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet(o);
+  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [] });
   window.__game = game; window.__stage = stage;   // test hooks
   if (location.hash !== '#play') history.pushState(null, '', '#play');
 }
-/** Test hook: start a match on this phone without the home screen, e.g. __play('croquet', [{ name: 'Ann', look: 'polo' }, { name: 'Brad', look: 'brad' }], 'yard'). */
-window.__play = (kind, players, court) => { if (game) { game.dispose(); game = null; } begin(kind, players, null, court); };
+/**
+ * Test hook: start a match on this phone without the home screen, e.g. __play('croquet', [{ name: 'Ann', look: 'polo' }, { name: 'Brad', look: 'brad' }], 'yard').
+ * more, for croquet: { mode: 'teams', bots: [1, 3] } (a race with no bots without it).
+ */
+window.__play = (kind, players, court, more) => { if (game) { game.dispose(); game = null; } begin(kind, players, null, court, more); };
 function startLocal() {
-  const n = setup.count[setup.game];
-  begin(setup.game, setup.players.slice(0, n).map((p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: p.look })), null, setup.court[setup.game]);
+  const n = localCount(), people = setup.players.slice(0, n).map((p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: p.look }));
+  if (!teamsPicked()) return begin(setup.game, people, null, setup.court[setup.game], { mode: 'race' });
+  // Teams on one phone: the people first, then a bot for every ball left over
+  const bots = []; for (let i = n; i < setup.balls; i++) bots.push(i);
+  begin('croquet', [...people, ...bots.map(botPlayer)], null, setup.court.croquet, { mode: 'teams', bots });
 }
 function startOnline() {
-  const { room, seat } = online, players = room.players.slice().sort((a, b) => a.seat - b.seat).map((p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: cleanLook(p.look, i) }));
-  begin(room.game, players, { mine: [seat], send: sendMove }, room.court);
+  const { room, seat } = online, person = (p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: cleanLook(p.look, i) });
+  const bots = room.game === 'croquet' && Array.isArray(room.bots) ? room.bots : [];   // the seats a bot plays: the ones nobody took, and the ones whose player has walked out
+  if (room.game === 'croquet' && room.mode === 'teams') {
+    // one player for every seat: the person in it, or a bot in a seat nobody took (a seat on room.bots that a person holds is theirs, with a bot playing it for now)
+    const players = Array.from({ length: room.seats }, (_, i) => { const p = room.players.find(q => q.seat === i); return p ? person(p, i) : botPlayer(i); });
+    begin('croquet', players, { mine: [seat], send: sendMove }, room.court, { mode: 'teams', bots });
+  } else {
+    // the players in seat order. A seat given back before the start leaves a gap, so this phone's place is its place in that order, not its seat number
+    const order = room.players.slice().sort((a, b) => a.seat - b.seat), at = order.findIndex(p => p.seat === seat);
+    const place = online.place = order.some((p, i) => p.seat !== i) ? Object.fromEntries(order.map((p, i) => [p.seat, i])) : null;
+    // the room hears every move by seat number, a bot's too
+    const send = place ? ev => sendMove(Number.isInteger(ev.by) && order[ev.by] ? { ...ev, by: order[ev.by].seat } : ev) : sendMove;
+    begin(room.game, order.map(person), { mine: [at < 0 ? seat : at], send }, room.court, { mode: 'race', bots: place ? bots.map(b => place[b]) : bots });
+  }
   if (pending.length) game.remote(pending.splice(0));
+  if (room.game === 'croquet' && bots.includes(seat)) comeBack();   // a bot has this player's ball: say they are back
 }
 function quit() {
   if (game) { game.dispose(); game = null; window.__game = null; }
@@ -566,12 +661,14 @@ if (location.hash === '#play') history.replaceState(null, '', location.pathname 
 const seatSaved = loadSeat();
 if (seatSaved && joinCode === seatSaved.code) { joinCode = ''; history.replaceState(null, '', location.pathname); }   // the invite to the room this phone is already in
 function rejoin(tries = 0) {
-  if (online || game || !loadSeat()) return;
+  const saved = loadSeat();
+  if (online || game || !saved) return;
   home.textContent = '';
-  const box = el('section', 'lobby'); box.append(el('h1', null, tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', tries ? 'No connection yet. Trying again every few seconds.' : `Room ${seatSaved.code}`));
+  const box = el('section', 'lobby'); box.append(el('h1', null, tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', tries ? 'No connection yet. Trying again every few seconds.' : `Room ${saved.code}`));
   box.append(btn('link', 'Forget this match and start over', () => { clearSeat(); renderHome(); })); home.append(box);
-  api.poll(seatSaved.code, 0).then(
-    r => { if (online || game || !loadSeat()) return; enterRoom({ ...seatSaved, room: r.room }); if (!game) renderHome(); },
+  api.poll(saved.code, 0).then(
+    r => { if (online || game || !loadSeat()) return; enterRoom({ ...saved, room: r.room }); if (!game) renderHome(); },
     err => { if (online || game || !loadSeat()) return; if (err && err.code === 'no-room') { clearSeat(); notice = 'That match has closed.'; renderHome(); } else setTimeout(() => rejoin(tries + 1), 3000); });
 }
-if (seatSaved && !joinCode) rejoin(); else renderHome();
+// (a croquet match this player walked out of waits on the home screen for them to ask)
+if (seatSaved && !seatSaved.left && !joinCode) rejoin(); else renderHome();

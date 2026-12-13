@@ -49,3 +49,45 @@ test('doubles: a ball that is home reads as Home', { skip }, () => {
   assert.equal(c.rows[0].note, 'Brad home · Haus 4 wickets');
   assert.equal(c.title, 'Blue & Black lead by 18 wickets');
 });
+
+// ---- the words follow the game: far stake and home stake, and Teams has its own card ----
+/** Send these balls to the far stake in this order, then hand the turn back to ball 0. */
+const ranked = (s, ids) => { for (const id of ids) { s.players[id].next = 7; rules.resolveStroke(s, [{ type: 'post', ball: id, post: 'turn' }]); s.turn = 0; s.strokes = 1; s.phase = 'stroke'; } };
+
+test('the stakes are the far stake and the home stake, and each game says how it is won', { skip }, () => {
+  const s = rules.newMatch({ names: ['Brad', 'Coop'] });
+  s.round = 2; s.players[0].next = 7;                                // Brad is on the far stake
+  const c = roundSummary(s, [{ id: 0, x: 0, z: 5 }, { id: 1, x: 0, z: 4 }]);
+  assert.equal(c.sub, '7 wickets run · next: the far stake');
+  assert.equal(c.rows[0].note, 'Next: Far stake');
+  assert.equal(c.foot, 'All 14 wickets and both stakes to win.');
+  s.players[0].next = 15;
+  assert.equal(roundSummary(s, []).sub, '14 wickets run · next: the home stake');
+  const d = rules.newMatch({ count: 4 }); d.round = 2;
+  assert.equal(roundSummary(d, []).foot, 'A side wins when both its balls have hit the home stake.');
+});
+
+test('teams before the partners are set: every ball on its own, up to eight of them', { skip }, () => {
+  const s = rules.newMatch({ count: 8, mode: 'teams', names: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] });
+  s.round = 2; s.players[5].next = 3; s.players[2].next = 1;
+  const c = roundSummary(s, []);
+  assert.equal(c.title, 'F leads by 2 wickets');
+  assert.deepEqual(c.rows.map(r => [r.name, r.value]), [['F', 3], ['C', 1], ['A', 0], ['B', 0], ['D', 0], ['E', 0], ['G', 0], ['H', 0]]);
+  assert.equal(c.rows[0].note, 'Next: Wicket 4');
+  assert.equal(c.foot, 'Partners are set at the far stake. Both partners must hit the home stake to win.');
+});
+
+test('teams once every pair is set: the pairs by colour, their wickets together, and a ball that is out', { skip }, () => {
+  const s = rules.newMatch({ count: 4, mode: 'teams', names: ['Ann', 'Bo', 'Cy', 'Di'] });
+  ranked(s, [0, 1, 2, 3]);                                           // Ann & Di, Bo & Cy; seven wickets each
+  s.round = 4; s.players[1].next = 10;                               // Bo has run two more
+  let c = roundSummary(s, []);
+  assert.equal(c.title, 'Red & Black lead by 2 wickets');
+  assert.equal(c.sub, 'Red & Black (Bo & Cy): wickets 9 & 7');
+  assert.deepEqual(c.rows.map(r => [r.name, r.value, r.note]), [['Red & Black', 16, 'Bo & Cy: wickets 9 & 7'], ['Blue & Yellow', 14, 'Ann & Di: wickets 7 & 7']]);
+  assert.equal(c.foot, 'A pair wins when both its balls have hit the home stake.');
+  s.players[1].next = 16; s.players[1].finished = true;
+  c = roundSummary(s, []);
+  assert.equal(c.rows[0].note, 'Bo out · Cy 7 wickets');
+});
+
