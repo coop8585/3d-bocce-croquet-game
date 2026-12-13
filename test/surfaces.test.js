@@ -270,3 +270,42 @@ test('a ball always comes to rest, on every court', () => {
   w.strike(b, 0, -3); while (w.moving && w.time < 40) w.step();
   assert.equal(b.moving, false);
 });
+
+// ---- croquet: the beach club's concrete curb ----
+test('croquet: the lawn is 10 percent bigger than half tournament size, wickets and stakes moved out with it', () => {
+  near(feet(course.LAWN.len), 55, 1e-9, 'length'); near(feet(course.LAWN.half * 2), 27.5, 1e-9, 'width');
+  near(feet(course.STAKES.turn.z), 47 * 1.1, 1e-9, 'turning stake'); near(feet(course.WICKETS[2].x), -9.5 * 1.1, 1e-9, 'wicket 3 across');
+});
+test('croquet: the beach club is curbed and the backyard is not', () => {
+  assert.equal(course.curbed('turf'), true); assert.equal(course.curbed('yard'), false); assert.equal(course.curbed('nowhere'), false);
+  assert.equal(course.makeWorld('yard').walls, null);
+  const w = course.makeWorld('turf').walls; assert.ok(w); near(w.x1, course.LAWN.half, 1e-12); near(w.z1, course.LAWN.len, 1e-12); assert.equal(w.h, undefined, 'a croquet ball never clears it');
+  near(feet(course.CURB.h), 0.5, 1e-9, 'six inches high');
+});
+test('croquet: on the beach club a full stroke in any direction stays on the lawn and banks off the curb', () => {
+  for (let k = 0; k < 24; k++) {
+    const w = course.makeWorld('turf'), b = w.add(0, 0.3, ft(21), course.R, course.MASS), a = k * Math.PI / 12, v = course.speedFor(1);
+    w.strike(b, Math.sin(a) * v, Math.cos(a) * v); w.settle(60);
+    assert.equal(course.outOfBounds(b), false, `direction ${k}: (${b.x.toFixed(2)}, ${b.z.toFixed(2)})`);
+    assert.ok(Math.abs(b.x) <= course.LAWN.half - course.R + 1e-9 && b.z >= course.R - 1e-9 && b.z <= course.LAWN.len - course.R + 1e-9);
+    assert.ok(w.events.some(e => e.type === 'wall'), `direction ${k} reached the curb`);
+  }
+});
+test('croquet: off the curb a ball keeps 55 percent of its speed into it and 90 percent along it, then skids and rolls again', () => {
+  const w = course.makeWorld('turf'), b = w.add(0, 0, ft(25), course.R, course.MASS), v = 4, a = 60 * Math.PI / 180;
+  w.strike(b, Math.sin(a) * v, Math.cos(a) * v);
+  let hit = null, before = null;
+  while (w.moving && !hit) { before = { vx: b.vx, vz: b.vz }; w.step(); hit = w.events.find(e => e.type === 'wall'); }
+  assert.ok(hit && hit.side === 'x1', 'it met the left-hand curb');
+  near(b.vx / -before.vx, course.CURB.e, 0.02, 'into the curb'); near(b.vz / before.vz, course.CURB.keep, 0.02, 'along it');
+  assert.ok(b.skid > 0, 'it skids again off the curb'); w.settle(60);
+  const grips = w.events.filter(e => e.type === 'grip'); assert.ok(grips.length >= 2, 'it gripped once after the strike and again after the bank');
+});
+test('croquet: the bank preview follows the real stroke to its first two banks', () => {
+  const x = 0.5, z = ft(20), a = 25 * Math.PI / 180, ux = Math.sin(a), uz = Math.cos(a);
+  const p = course.previewPath('turf', x, z, ux, uz, 0.8), w = course.makeWorld('turf'), b = w.add(0, x, z, course.R, course.MASS), v = course.speedFor(0.8);
+  w.strike(b, ux * v, uz * v); w.settle(60);
+  assert.ok(p.banks >= 1, 'it banks'); const end = p.pts[p.pts.length - 1];
+  if (p.banks < 2) { near(end.x, b.x, 1e-9, 'the preview ends where the ball stops'); near(end.z, b.z, 1e-9); }
+  assert.equal(course.previewPath('yard', x, z, ux, uz, 0.8).banks, 0, 'no curb in the backyard');
+});

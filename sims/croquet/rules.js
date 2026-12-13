@@ -12,9 +12,9 @@ import { SEQ, COLORS } from './course.js';
 
 export function newMatch({ names = [], count = names.length || 2 } = {}) {
   const n = Math.min(4, Math.max(1, count));
-  return { players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false })),
+  return { players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false, turnsBegun: i === 0 ? 1 : 0 })),
     turn: 0, strokes: 1, dead: [], phase: 'stroke', pending: null, croquetShot: false, croquetBall: null, winner: null, turns: 1, strokesPlayed: 0,
-    doubles: n === 4, round: 1, winSide: null };
+    doubles: n === 4, round: 1, winSide: null, turnStrokes: 0 };
 }
 // Doubles (4 players): Blue and Black against Red and Yellow. A side wins when both its balls are home; a ball that gets
 // home first is out of play and its player's turns are skipped.
@@ -48,7 +48,7 @@ export function resolveStroke(s, events) {
   const me = s.turn, out = { wickets: 0, stake: null, roquet: null, others: [], finished: [], outOfPlay: [], turnOver: false, earned: 0 };
   // In a croquet stroke the two balls start in contact, so touching that ball again is not a new roquet.
   const croqueted = s.croquetShot ? s.croquetBall : null;
-  s.strokesPlayed += 1; s.croquetShot = false; s.croquetBall = null;
+  s.strokesPlayed += 1; s.turnStrokes = (s.turnStrokes ?? 0) + 1; s.croquetShot = false; s.croquetBall = null;
   for (const e of events) {
     if (e.type === 'gate' || e.type === 'post') {
       const q = s.players[e.ball], t = q && SEQ[q.next]; if (!q || !t || q.finished) continue;
@@ -100,5 +100,27 @@ export function endTurn(s) {
   for (let i = 0; i < s.players.length; i++) { k = (k + 1) % s.players.length; if (!s.players[k].finished) break; }
   if (k <= s.turn) s.round = (s.round ?? 1) + 1;   // the order wrapped
   s.turn = k; s.strokes = 1; s.dead = []; s.phase = 'stroke'; s.pending = null; s.croquetShot = false; s.croquetBall = null; s.turns += 1;
+  s.turnStrokes = 0; s.players[k].turnsBegun = (s.players[k].turnsBegun ?? 0) + 1;
   return s;
+}
+
+// ---- Brad and Cooper's dogs ----
+// In Coop's backyard, a player playing as Brad steps in what Cooper's dogs left on his 3rd turn, and again on his 13th if
+// the match lasts that long. He goes off to clean his shoe and the turn is lost: no stroke, play passes on. Turns are
+// counted per player when they BEGIN (endTurn), so the bonus strokes inside a turn (wickets, the stake, roquets) never
+// move the count, and a turn skipped because a doubles ball is home is not one of his.
+export const DOG_TURNS = [3, 13];
+/**
+ * Is the player about to play Brad, in Coop's backyard, at the very start of his 3rd or 13th turn?
+ * looks: each player's look id, by player id; court: the court id.
+ */
+export function dogMess(s, looks, court) {
+  if (court !== 'yard' || s.phase !== 'stroke' || s.winner !== null || (s.turnStrokes ?? 0) > 0) return false;
+  const p = s.players[s.turn];
+  return looks[s.turn] === 'brad' && !p.finished && DOG_TURNS.includes(p.turnsBegun ?? 0);
+}
+/** Brad loses the turn: no stroke is played, and the next player in the order is up. */
+export function forfeitTurn(s) {
+  if (s.phase !== 'stroke' || (s.turnStrokes ?? 0) > 0) throw new Error('a turn can only be lost before its first stroke');
+  return endTurn(s);
 }

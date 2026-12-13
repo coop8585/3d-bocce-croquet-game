@@ -12,7 +12,7 @@ Created by **Matthew Norris**. Contributors: **Coop Da Scoop**, **MegaWattMatt**
 | | Bocce | Croquet |
 |---|---|---|
 | Players | 1 v 1 (two phones) or 2 v 2 (four phones, two balls each) | 2 to 4 online: Blue, Red, Black, Yellow (1 to 4 on a shared phone) |
-| Field | 50 ft by 12 ft court with boards | 50 ft by 25 ft graded lawn, nine wickets, two stakes |
+| Field | 50 ft by 12 ft court with boards | 55 ft by 27 ft 6 in lawn, nine wickets, two stakes; the beach club's is closed in by a 6 in concrete curb |
 | Turns | The team that is not closest (OUT) throws until it gets inside or runs out | One stroke; a wicket or the turning stake adds one, a roquet adds two |
 | Win | First to 11 | First to hit the finishing stake after all 14 wicket points |
 

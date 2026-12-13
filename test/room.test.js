@@ -245,3 +245,16 @@ test('a room keeps the court it was made for; an unknown or missing court gets t
   assert.equal((await call(s, post({ op: 'create', game: 'bocce', court: 'yard', seats: 2 }))).body.room.court, 'shell');  // croquet's court is not a bocce court
   assert.equal((await call(s, post({ op: 'create', game: 'croquet', court: '<b>', seats: 2 }))).body.room.court, 'yard');
 });
+
+test('events: a lost turn (forfeit) needs its result, and by is the sender', async () => {
+  const T = 1797000000000, s = memStore();
+  const c = await call(s, post({ op: 'create', game: 'croquet', seats: 2, name: 'A', look: 'polo' }), T);
+  const code = c.body.code, host = c.body.token;
+  const j = await call(s, post({ op: 'join', code, name: 'Brad', look: 'brad' }), T + 1);
+  await call(s, post({ op: 'start', code, token: host }), T + 2);
+  assert.equal((await call(s, post({ op: 'event', code, token: j.body.token, seq: 0, event: { t: 'forfeit' } }), T + 3)).body.error, 'bad-event');
+  const ok = await call(s, post({ op: 'event', code, token: j.body.token, seq: 0, event: { t: 'forfeit', id: '1-dog-3', by: 0, after: { s: {}, balls: [] } } }), T + 4);
+  assert.equal(ok.status, 200); assert.equal(ok.body.seq, 0);
+  const all = await call(s, get(`code=${code}&since=0`), T + 5);
+  assert.equal(all.body.events[0].t, 'forfeit'); assert.equal(all.body.events[0].by, 1);
+});

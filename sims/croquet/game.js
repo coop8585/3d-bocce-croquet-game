@@ -9,13 +9,15 @@ import { ftIn, mph } from '../../lib/units.js';
 import { netGateRuns } from '../common/world.js';
 import { AimLine, ballMesh, malletMesh, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
 import * as rules from './rules.js';
-import { LAWN, R, MASS, WICKET, WICKETS, STAKES, STAKE_R, SEQ, START, COLORS, MALLET_HEAD, heightOn, makeWorld as makeCourseWorld, speedFor, reach as courseReach, inBounds, outOfBounds } from './course.js';
+import { LAWN, R, MASS, WICKET, WICKETS, STAKES, STAKE_R, SEQ, START, COLORS, MALLET_HEAD, heightOn, makeWorld as makeCourseWorld, speedFor, reach as courseReach, inBounds, outOfBounds, curbed, previewPath } from './course.js';
 import * as backYard from './scene.js';
 import * as turfYard from './scene-turf.js';
 import { cleanCourt, courtOf } from '../common/courts.js';
 
 // the stroke: how the striker stands and swings (stance.js). Brad swings between his legs; everyone else putts side-on.
 import { topDeg, poseStriker } from './stance.js';
+import { poseShoe, poseSpectator } from '../common/react.js';
+import { Crowd } from '../common/crowd.js';
 const rad = d => d * Math.PI / 180;
 
 /**
@@ -24,8 +26,20 @@ const rad = d => d * Math.PI / 180;
 export function createCroquet({ stage, hud, players, onExit, net = null, court: courtId = '' }) {
   // the court: its surface sets the ball physics and the grade (course.js) and its yard the scene
   const court = cleanCourt('croquet', courtId), place = courtOf('croquet', court), turf = court === 'turf';
-  const { buildYard, MOOD, CAMERA_BOX, CANOPY = null, LAWN_LOOK = {}, LOOK_UP = 0 } = /** @type {any} */ (turf ? turfYard : backYard);
+  const { buildYard, MOOD, CAMERA_BOX, CANOPY = null, LAWN_LOOK = {}, LOOK_UP = 0, SEATS = null } = /** @type {any} */ (turf ? turfYard : backYard);
+  const looks = players.map(p => p.look);
   const makeWorld = () => makeCourseWorld(court), reach = p => courseReach(p, court), height = heightOn(court);
+  const curb = curbed(court);   // the beach club: a concrete curb round the lawn, so a ball banks back instead of going out
+  /** A straight line of length len that folds back off the curb (the aim line before the power is set). */
+  function folded(x, z, ux, uz, len) {
+    const pts = [{ x, z }], lim = { x: LAWN.half - R, z0: R, z1: LAWN.len - R };
+    for (let k = 0; k < 3 && len > 1e-6; k++) {
+      const tx = ux > 0 ? (lim.x - x) / ux : ux < 0 ? (-lim.x - x) / ux : Infinity, tz = uz > 0 ? (lim.z1 - z) / uz : uz < 0 ? (lim.z0 - z) / uz : Infinity;
+      const t = Math.max(0, Math.min(len, tx, tz)); x += ux * t; z += uz * t; len -= t; pts.push({ x, z });
+      if (t === tx) ux = -ux; if (t === tz) uz = -uz;
+    }
+    return pts;
+  }
   // how the lawn itself is drawn: grass colours, how far the skirt runs out and how far it drops to meet the yard
   const look = { a: '#6aa946', b: '#5e9c3d', stripes: 10, noise: 0.05, repeat: [4, 7], skirt: 5, drop: -0.35, rough: 0.95, line: 0xf6f6ee, ...LAWN_LOOK };
   const S = stage.scene, clock = new Clock(), root = new THREE.Group(); S.add(root);
@@ -35,6 +49,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   let world = makeWorld();
   let phase = 'idle';          // aim | swing | roll | pause | choose | wait | summary | over
   let aim = 0, pull = 0, anim = null, camMode = 'behind', disposed = false, placing = null, rollT = 0, struck = 0;
+  let mish = null, bumped = false;   // Brad's mishap while it plays; the win's video has been shown this match
   const hAt = (x, z) => height(x, z).h;
 
   // ---- the lawn ----
@@ -78,6 +93,11 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   const num = label('1', { size: 0.22 }); mark.add(num);
 
   const aimLine = new AimLine(root, 30);
+  // the beach club's guests on the walls (scene-turf.js SEATS), who react to the play
+  const crowd = SEATS ? new Crowd(root, SEATS) : null;
+  // what Cooper's dogs left on the lawn: three soft brown lumps, only there while Brad finds it
+  const poop = new THREE.Group(); poop.visible = false; root.add(poop);
+  { const m = mat(0x5a3a1c, { rough: 0.35 }); [[0.032, 0.022, 0], [0.024, 0.048, 0.004], [0.015, 0.068, 0.002]].forEach(([r, y, z]) => { const o = mesh(new THREE.SphereGeometry(r, 14, 10), m); o.scale.y = 0.8; o.position.set(0, y - r * 0.4, z); poop.add(o); }); }
   const figs = players.map(p => { const f = new Figure({ look: p.look }); f.root.visible = false; root.add(f.root); return f; });
   const facesReady = preloadFaces(players.map(p => p.look));   // the faces on the round map's pins
   const mallet = malletMesh(); mallet.visible = false; root.add(mallet);
@@ -308,7 +328,8 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (phase !== 'aim') return;
     const b = body(s.turn), u = heading(aim), power = step === 'power';
     pose(topDeg(power ? pull : 0), aim);
-    aimLine.set(b.x, b.z, u.x, u.z, power && pull > 0 ? Math.max(0.8, reach(pull)) : Math.max(2, aimDist()), hAt, power && pull > 0);
+    if (curb) aimLine.path(power && pull > 0 ? previewPath(court, b.x, b.z, u.x, u.z, pull).pts : folded(b.x, b.z, u.x, u.z, Math.max(2, aimDist())), hAt, power && pull > 0);
+    else aimLine.set(b.x, b.z, u.x, u.z, power && pull > 0 ? Math.max(0.8, reach(pull)) : Math.max(2, aimDist()), hAt, power && pull > 0);
     hud.power(power ? { value: pull, text: pull > 0 ? `${mph(speedFor(pull))} · about ${ftIn(reach(pull))} on the level` : 'Pull down to set the power' } : null);
     hud.map(drawMap);
     if (moveCam) glide(cameraFor(b, aim, aimDist()), 0.18);
@@ -328,13 +349,62 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (disposed) return;
     ghost(false); paint(); placeMark();
     if (s.phase === 'over') { phase = 'over'; showStriker(false); mark.visible = false; aimLine.hide(); hud.turn(null); hud.actions([]); hud.power(null); hud.hint('');
+      if (crowd) crowd.react('win');
+      // the win: the stake-and-celebration clip first (once a match), then the banner
+      if (!bumped && hud.bumper) { bumped = true; hud.bumper({ src: 'media/trailer.mp4', poster: 'media/trailer.jpg', label: 'The winning stroke', onDone: () => { if (!disposed && phase === 'over') proceed(first); } }); return; }
       const side = s.doubles && s.winSide != null ? rules.SIDES[s.winSide] : null;
       hud.banner({ title: side ? `${rules.sideName(s, s.winSide)} win!` : `${P(s.winner).name} wins!`,
         lines: [side ? `${side.map(id => P(id).name).join(' and ')}: both balls home in ${s.turns} turns` : `All 14 wickets and both stakes in ${s.turns} turns`], actions: [{ label: 'Rematch', primary: true, onClick: () => { rematch(); if (net) net.send({ t: 'rematch' }); } }, { label: net ? 'Leave' : 'Change game', onClick: onExit }] }); pump(); return; }
     if (!mine() || queue.length) return wait();   // someone else's turn, or strokes from the room still to show
     if (s.phase === 'croquet') { phase = 'choose'; showStriker(false); aimLine.hide(); hud.power(null); actions(); hud.hint(`You hit ${P(s.pending.ball).name}. Take the croquet stroke, or place a mallet head away.`);
       const o = body(s.pending.ball); glide(cameraFor(o, aim, 3), 0.7); return; }
+    if (rules.dogMess(s, looks, court)) return mishap(null);   // Brad, Coop's backyard, his 3rd or 13th turn
     beginStroke(first);
+  }
+
+  // ---- Brad and Cooper's dogs (rules.dogMess): he looks at his shoe, hops off the lawn to clean it, and the turn is lost ----
+  /** ev: the forfeit from Brad's own phone, being shown on this one (null on his phone, or one shared by everyone). */
+  function mishap(ev) {
+    phase = 'mishap'; anim = null; ghost(false); aimLine.hide(); hud.actions([]); hud.power(null); hud.hint('');
+    const p = P(); if (!p.inPlay) enter(p);
+    const b = body(s.turn), tp = targetPoint(), a = tp ? headingOf(tp.x - b.x, tp.z - b.z) : 0, u = heading(a);
+    const left = { x: Math.cos(rad(a)), z: -Math.sin(rad(a)) };          // the figure's left on the lawn
+    const at = { x: b.x - u.x * 0.42, z: b.z - u.z * 0.42 }, side = at.x >= 0 ? 1 : -1;
+    const exit = { x: side * (LAWN.half + 1.8), z: clamp(at.z + 0.8, 0.5, LAWN.len - 0.5) };
+    showStriker(false); figs[s.turn].root.visible = true;
+    poop.position.set(at.x - left.x * 0.1 + u.x * 0.06, hAt(at.x, at.z), at.z - left.z * 0.1 + u.z * 0.06); poop.scale.set(1, 1, 1); poop.visible = true;
+    // anyone else on this lawn stands off to the other side and enjoys it
+    const kinds = ['laugh', 'point', 'facepalm'], watchers = players.map((q, i) => i).filter(i => i !== s.turn && !s.players[i].finished).slice(0, 3).map((i, n) => {
+      const x = clamp(at.x - side * (1.4 + 0.35 * n), -LAWN.half + 0.3, LAWN.half - 0.3), z = at.z + 1.1 + 0.75 * n - 0.6 * (n % 2);
+      figs[i].root.visible = true; return { fig: figs[i], place: { x, z, yaw: headingOf(at.x - x, at.z - z), ground: hAt(x, z) }, kind: kinds[n], k: n * 0.37 };
+    });
+    hud.pop({ icon: '\u{1F4A9}', title: `Watch your step, ${p.name}!`, line: 'Cooper\'s dogs left a surprise. Off to clean the shoe: this turn is lost.', seconds: 3.8 });
+    const view = cameraFor(at, a + side * 40, 1.6); glide(view, 0.6);
+    mish = { t: 0, ev, at, exit, a, watchers };
+    stage.invalidate();
+  }
+  function mishapFrame(dt) {
+    const m = mish, f = figs[s.turn], T = (m.t += dt);
+    if (T < 0.5) { poseSpectator(f, { x: m.at.x, z: m.at.z, yaw: m.a, ground: hAt(m.at.x, m.at.z) }, 'idle', 0, 0); poop.scale.y = 1 - 0.55 * ease(T / 0.5); }
+    else if (T < 1.7) poseShoe(f, { x: m.at.x, z: m.at.z, yaw: m.a, ground: hAt(m.at.x, m.at.z) }, { disgust: ease(Math.min(1, (T - 0.5) / 0.35)) });
+    else { const k = Math.min(1, (T - 1.7) / 2), x = lerp(m.at.x, m.exit.x, k), z = lerp(m.at.z, m.exit.z, k);
+      poseShoe(f, { x, z, yaw: headingOf(m.exit.x - m.at.x, m.exit.z - m.at.z), ground: hAt(clamp(x, -LAWN.half, LAWN.half), z) }, { hop: (T - 1.7) * 2.4, disgust: 0.5 }); }
+    for (const w of m.watchers) poseSpectator(w.fig, w.place, w.kind, T, w.k);
+    stage.invalidate();
+    if (T >= 3.9) finishMishap();
+  }
+  function finishMishap() {
+    const m = mish; mish = null; poop.visible = false; showStriker(false);
+    const was = roundOf(), name = P().name;
+    if (m.ev) { applySnap(m.ev.after); hud.log(m.ev.line); }
+    else {
+      rules.forfeitTurn(s);
+      const line = `${name} stepped in what Cooper's dogs left and loses the turn`; hud.log(line);
+      if (net) net.send({ t: 'forfeit', line, after: snap() });
+    }
+    phase = 'pause'; paint(); placeMark();
+    const go = () => { if (queue.length) { phase = 'wait'; pump(); } else proceed(true); };
+    clock.after(0.4, () => (roundDone(was) ? roundEnd(go) : go()));
   }
   function wait() { // someone else's turn, on their own phone
     phase = 'wait'; anim = null; aimLine.hide(); hud.power(null); hud.actions([]);
@@ -369,10 +439,11 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   function settled() {
     if (playing) { // someone else's stroke, shown here: take their result as it stands
       const ev = playing, was = roundOf(); playing = null; applySnap(ev.after); hud.log(ev.line); hud.toast(ev.toast); phase = 'pause';
+      if (crowd && ev.mood) crowd.react(ev.mood);
       const go = () => { if (queue.length) { phase = 'wait'; pump(); } else proceed(true); };
       clock.after(0.9, () => (roundDone(was) ? roundEnd(go) : go())); return;
     }
-    const name = P().name, events = netGateRuns(world.events), was = roundOf();
+    const name = P().name, banks = world.events.filter(e => e.type === 'wall' && e.ball === s.turn).length, events = netGateRuns(world.events), was = roundOf();
     const before = P().next, turnsBefore = s.turns, r = rules.resolveStroke(s, events), again = s.turns === turnsBefore;
     for (const id of r.outOfPlay) takeOff(id);   // doubles: a ball home while its partner plays on leaves the lawn
     const moved = world.balls.filter(b => outOfBounds(b));
@@ -388,11 +459,15 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     for (const id of r.others) bits.push(`${P(id).name} was knocked on to the next target`);
     for (const id of r.outOfPlay) bits.push(`${P(id).name} is home and leaves the lawn`);
     if (moved.length) bits.push(`${moved.map(b => P(b.id).name).join(' and ')} went off the lawn and comes back in`);
+    if (banks && !r.wickets && r.roquet === null && r.stake === null) bits.push(banks > 1 ? `Off the curb ${banks} times` : 'Banked off the curb');
     if (s.phase === 'over') bits.push(`${P(s.winner).name} hits the finishing stake${s.doubles && s.winSide != null ? `: ${rules.sideName(s, s.winSide)} win` : ''}`);
     const line = `${name}: ${mph(struck)}${bits.length ? ' · ' + bits.join(' · ') : again ? ' · continuation stroke' : ' · turn over'}`;
     const toast = bits.length ? bits.join('. ') + '.' : (again ? `${name}: one stroke left` : players.length === 1 ? 'Turn over. New turn: one stroke' : `${P().name} to play`);
     hud.log(line); hud.toast(toast);
-    if (net) net.send({ ...shot, line, toast, after: snap() });
+    // the guests on the walls: a cheer for a point, a gasp for a bank, a groan when the turn ends with nothing
+    const mood = s.phase === 'over' ? '' : (r.wickets || r.stake || r.roquet !== null) ? 'great' : banks ? 'bank' : r.turnOver ? 'miss' : '';
+    if (crowd && mood) crowd.react(mood);
+    if (net) net.send({ ...shot, line, toast, mood, after: snap() });
     phase = 'pause'; showStriker(false); paint(); placeMark();
     clock.after(s.phase === 'stroke' ? (r.turnOver ? 1.4 : 0.8) : 0.5, () => (roundDone(was) ? roundEnd(() => proceed(true)) : proceed(true)));
   }
@@ -428,6 +503,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   }
   function rematch() {
     hud.banner(null); hud.summary(null); clock.clear(); queue.length = 0; playing = null; anim = null; for (const m of meshes) if (m) root.remove(m); meshes.fill(null);
+    mish = null; poop.visible = false; bumped = false; showStriker(false);
     world = makeWorld(); s = newGame(); placing = null; hud.log('New match'); proceed(true);
   }
 
@@ -441,16 +517,18 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   /** Strokes arriving from the room. One at a time they are shown as they were played; a backlog is skipped to its last lie. */
   function pump() {
     if (disposed || !queue.length || playing || (phase !== 'wait' && phase !== 'over')) return;
-    if (queue.length > 1 || queue[0].t !== 'stroke') {
-      const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), last = all.filter((e, i) => i > reset && e.t === 'stroke').pop();
-      if (reset >= 0) { hud.banner(null); world = makeWorld(); s = newGame(); meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
+    const move = e => e.t === 'stroke' || e.t === 'forfeit';
+    if (queue.length > 1 || !move(queue[0])) {
+      const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), last = all.filter((e, i) => i > reset && move(e)).pop();
+      if (reset >= 0) { hud.banner(null); world = makeWorld(); s = newGame(); bumped = false; meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
       const was = roundOf();
       if (last) { applySnap(last.after); hud.log(last.line); }
       if (reset < 0 && !last) return;
       hud.banner(null); if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return;
     }
     const ev = queue.shift();
-    if (ev.by !== s.turn || s.phase === 'over') { const was = roundOf(); applySnap(ev.after); hud.log(ev.line); if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return; }   // out of step: take their lie
+    if (ev.t === 'forfeit' && ev.by === s.turn && s.phase !== 'over') { mishap(ev); return; }   // Brad's lost turn, shown here as he played it
+    if (ev.t === 'forfeit' || ev.by !== s.turn || s.phase === 'over') { const was = roundOf(); applySnap(ev.after); hud.log(ev.line); if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return; }   // out of step: take their lie
     playing = ev; P().inPlay = true; addBall(ev.by, ev.from.x, ev.from.z); stance = { x: ev.from.x, z: ev.from.z };
     aim = ev.a; pull = ev.p; showStriker(); ghost(false); hud.hint(`${P().name} plays`);
     glide(cameraFor(body(ev.by), aim, 4), 0.5);
@@ -461,6 +539,8 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   function frame(dt) {
     if (disposed) return;
     clock.tick(dt);
+    if (mish) mishapFrame(dt);
+    if (crowd && crowd.tick(dt)) stage.invalidate();
     if (anim) {
       anim.t += dt; const { a, v } = anim, top = topDeg(v), TF = 0.16 + 0.1 * (1 - v), fin = 12 + 26 * v, TT = 0.3 + 0.2 * v;
       let th;
@@ -510,7 +590,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     ['Roquet', 'Hit another ball for two strokes: the croquet stroke with the balls touching, then one more. Or place your ball a mallet head away and play one.'],
     ['Deadness', 'You can roquet each ball once a turn. Running your next wicket lets you hit them all again.'],
     ['Doubles', 'With four players it is two against two: Blue & Black against Red & Yellow, partners taking turns in colour order. A side wins when both its balls have hit the finishing stake. A ball that gets home first leaves the lawn while its partner plays on. You may roquet your partner\'s ball.'],
-    ['The lawn', `${place.name}: ${place.surface.toLowerCase()}. ${turf ? 'It is level and fast: a ball runs a long way and keeps its line, and one that leaves the lawn comes back a mallet head inside.' : 'The long grass slows every ball, so strike firmly. The lawn is graded: balls curve down the mounds and into the hollows.'} Hit the finishing stake after all 14 wickets to win.`]]);
+    ['The lawn', `${place.name}: ${place.surface.toLowerCase()}. ${turf ? 'It is level and fast: a ball runs a long way and keeps its line. A 6 in concrete curb runs round the lawn, so nothing goes out: a ball banks off it and comes back into play. Once you set the power the dots show the bank.' : 'The long grass slows every ball, so strike firmly. The lawn is graded: balls curve down the mounds and into the hollows.'} Hit the finishing stake after all 14 wickets to win.`]]);
   hud.log(`Croquet: ${players.length} player${players.length === 1 ? '' : 's'}, nine wickets, ${ftIn(LAWN.len)} lawn`);
   hud.log(`${place.name}: ${place.surface.toLowerCase()}, ${place.pace.toLowerCase()}`);
   hud.map(drawMap, { open: true });
@@ -525,6 +605,10 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     /** Tests: aim (degrees, or null to keep the aim) and strike. */
     stroke(power, aimDeg) { if (aimDeg != null) { aim = aimDeg; replace(); } release(power); },
     choose, snapshot: snap,
+    /** Tests: is Brad's mishap playing? */
+    get mishap() { return !!mish; },
+    /** Tests: the guests on the walls. */
+    crowd,
     /** Tests: is the end-of-round card holding the game? */
     get summary() { return phase === 'summary'; },
     /** Strokes played on other phones, in order. */
@@ -534,6 +618,6 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
       if (phase === 'aim' || phase === 'choose') { ghost(false); aimLine.hide(); hud.power(null); hud.actions([]); phase = 'wait'; }
       pump();
     },
-    dispose() { disposed = true; ghost(false); off(); drag(); clock.clear(); hud.banner(null); hud.summary(null); hud.map(null); S.remove(root); yard.dispose(); stage.resetMood(); },
+    dispose() { disposed = true; ghost(false); off(); drag(); clock.clear(); if (crowd) crowd.dispose(); if (hud.bumper) hud.bumper(null); hud.banner(null); hud.summary(null); hud.map(null); S.remove(root); yard.dispose(); stage.resetMood(); },
   };
 }

@@ -39,6 +39,9 @@
   - Nine wickets on a graded lawn, Blue, Red, Black and Yellow, up to 4 players.
   - Aim and power are separate steps.
   - Rules: a wicket or the turning stake gives a bonus stroke; a roquet gives a croquet stroke plus a continuation stroke; you can't roquet the same ball twice until you run your next wicket.
+  - Both lawns are 55 ft by 27 ft 6 in (half tournament size plus 10 percent: `SCALE` in `sims/croquet/course.js`).
+  - The beach club has a 6 in concrete curb instead of a boundary: balls bank off it (`CURB` in `course.js`), and the aim dots show the bank once the power is set.
+  - Coop's backyard: a player playing as Brad loses his 3rd and 13th turns to what Cooper's dogs left (`dogMess` in `rules.js`). Turns are counted per player as they begin, so bonus strokes never move the count. Online it travels as a `forfeit` event.
 
 ## Online play
 - A room has a 5-character code and an invite link (`?join=CODE`) and lasts 24 hours. It lives in `netlify/functions/room.mjs` with storage in Netlify Blobs; the browser side is `lib/net.js`.
@@ -57,9 +60,13 @@
 - Use the `player-card-art` skill. The prompts are in `docs/player-art-prompts.md`.
 - When the art changes a player's outfit, change their in-game figure to match.
 
+## Media
+- `media/intro.mp4` is the home screen's hero loop and `media/trailer.mp4` plays when a croquet match is won. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
+
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).
+- Beach club croquet spectators: `SEATS` in `sims/croquet/scene-turf.js`, built by `sims/common/crowd.js` from `GUESTS` looks (never player looks). `Figure.simplify()` brings each one down to about 9 meshes with no shadow. They react to strokes and hold still in between, so an idle lawn costs no frames.
 - Build scenery with the shared kit in `lib/scenery.js`. Its merged meshes keep each new yard to about 22 meshes on top of the players, who are most of the cost.
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 

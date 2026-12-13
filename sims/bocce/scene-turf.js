@@ -19,9 +19,10 @@ const MOON_AZ = 0.36, MOON_DIR = V3(Math.sin(MOON_AZ), 0.125, Math.cos(MOON_AZ))
 /** Night at the beach club: a navy sky and a low moon over the water, cool moonlight, warm light from the bulbs and the fires. */
 export const MOOD = {
   sunOff: V3(Math.sin(MOON_AZ) * 20, 13.5, Math.cos(MOON_AZ) * 20),
-  sky: { top: 0x02040c, mid: 0x050b1f, horizon: 0x111d40, ground: 0x070d1c, sun: { color: 0x8fa6e6, size: 110, dir: MOON_DIR } },
-  fog: [0x0d1630, 50, 420], exposure: 1.08,
-  sun: [0xb9c9ff, 1.25], hemi: [0x7388cc, 0x4a4036, 0.62], rim: [0xffc890, 0.9],
+  // twilight just gone, as at the croquet lawn: a blue band low over the sea, warmer light from the bulbs
+  sky: { top: 0x02040c, mid: 0x0a1534, horizon: 0x2b3b78, ground: 0x070d1c, sun: { color: 0x8fa6e6, size: 110, dir: MOON_DIR } },
+  fog: [0x142048, 50, 420], exposure: 1.1,
+  sun: [0xb9c9ff, 1.2], hemi: [0x7388cc, 0x52452f, 0.66], rim: [0xffc28a, 1.25],
 };
 
 const KW = 0.28, KO = H + KW;                 // the kerb's width, and its outer face
