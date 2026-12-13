@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, resolveStroke, chooseCroquet, target, targetName, wicketsRun, endTurn, SIDES, sideOf, sideName, standings } from '../sims/croquet/rules.js';
+import { newMatch, resolveStroke, chooseCroquet, target, targetName, wicketsRun, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
 import { SEQ, WICKETS } from '../sims/croquet/course.js';
 
 const gate = (ball, g, dir) => ({ type: 'gate', ball, gate: g, dir });
@@ -218,4 +218,37 @@ test('round counter with a finished player skipped, and with an old snapshot', (
   endTurn(s); assert.equal(s.turn, 2); assert.equal(s.round, 2);
   const old = newMatch({ count: 2 }); delete old.round;
   old.turn = 1; endTurn(old); assert.equal(old.round, 2);          // missing round counts as 1
+});
+
+// ---- Brad and Cooper's dogs ----
+const LOOKS2 = ['polo', 'brad'];
+/** Play one turn for whoever is up: a plain stroke that earns nothing, or a bonus first when bonus > 0. */
+function playTurn(s, bonus = 0) {
+  if (bonus) resolveStroke(s, [gate(s.turn, SEQ[s.players[s.turn].next].gate, SEQ[s.players[s.turn].next].dir)]);   // a wicket: one more stroke
+  resolveStroke(s, []);
+}
+test('Brad: turns are counted per player as they begin, and bonus strokes do not move the count', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 0]);
+  playTurn(s, 1); assert.equal(s.turn, 1); assert.deepEqual(s.players.map(p => p.turnsBegun), [1, 1]);   // Ann ran a wicket: still one turn
+  playTurn(s, 1); playTurn(s); assert.deepEqual(s.players.map(p => p.turnsBegun), [2, 2]);
+});
+test('Brad: in the backyard his 3rd and 13th turns are lost before a stroke, and nobody else\'s are', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] }), hits = [];
+  for (let n = 0; n < 60 && s.players[1].turnsBegun <= 14; n++) {
+    if (dogMess(s, LOOKS2, 'yard')) { hits.push([s.turn, s.players[s.turn].turnsBegun]); const before = s.strokesPlayed; forfeitTurn(s); assert.equal(s.strokesPlayed, before, 'no stroke taken'); assert.equal(s.turn, 0, 'play passes on'); continue; }
+    playTurn(s, n % 3 === 0 ? 1 : 0);
+  }
+  assert.deepEqual(hits, DOG_TURNS.map(t => [1, t]));
+});
+test('Brad: never on the beach club, never for another look, and not once a stroke has been played', () => {
+  const s = newMatch({ names: ['Ann', 'Brad'] });
+  while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
+  assert.equal(dogMess(s, LOOKS2, 'yard'), true);
+  assert.equal(dogMess(s, LOOKS2, 'turf'), false); assert.equal(dogMess(s, ['polo', 'haus'], 'yard'), false);
+  s.turnStrokes = 1; assert.equal(dogMess(s, LOOKS2, 'yard'), false); assert.throws(() => forfeitTurn(s));
+});
+test('Brad: a turn skipped because his doubles ball is home is not counted', () => {
+  const s = newMatch({ names: ['A', 'B', 'C', 'D'] });
+  s.players[1].finished = true; endTurn(s); assert.equal(s.turn, 2); assert.equal(s.players[1].turnsBegun, 0);
 });

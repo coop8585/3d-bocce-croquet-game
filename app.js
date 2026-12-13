@@ -80,6 +80,21 @@ function courtPicker(game) {
   }
   return box;
 }
+/**
+ * The home screen's opening shot: the six players lined up on the beach club lawn, a 4 s loop. Muted, inline and looping so
+ * it can start on its own; a phone that will not autoplay (iPhone Low Power Mode, reduced motion) shows its first frame.
+ * Built once and kept, so redrawing the home screen does not restart it.
+ */
+let heroVid = null;
+function heroVideo() {
+  if (heroVid) return heroVid;
+  const v = /** @type {HTMLVideoElement} */ (el('video', 'hero-vid'));
+  v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto';
+  v.poster = 'media/intro.jpg'; v.width = 1280; v.height = 720; v.setAttribute('aria-label', 'The six players lined up on the beach club lawn at night');
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!still) { v.autoplay = true; v.src = 'media/intro.mp4'; const p = v.play(); if (p && p.catch) p.catch(() => { /* no autoplay here: the poster stays */ }); }
+  heroVid = v; return v;
+}
 const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(on)); return b; };
 
 function renderHome() {
@@ -89,8 +104,7 @@ function renderHome() {
     const hero = el('section', 'hero'), copy = el('div', 'hero-copy');
     const h1 = el('h1'); h1.append('Bocce and croquet with friends, wherever they are.'); copy.append(h1);
     copy.append(el('p', 'lede', 'Everyone plays from their own phone. Start a game, text the link, and take your turns from the couch, the porch or three states away.'));
-    const pic = el('img', 'hero-pic'); pic.src = `art/players/${setup.players[0].look}-hero.webp`; pic.alt = ''; pic.width = 600; pic.height = 800;
-    hero.append(copy, pic); home.append(hero);
+    hero.append(copy, heroVideo()); home.append(hero);
 
     const you = el('section', 'block'); you.append(el('h2', null, 'You'));
     const card = el('div', 'player'); card.append(nameInput(setup.players[0], 'Your name', 'Your name'), lookPicker(setup.players[0], 'Your player', renderHome)); you.append(card); home.append(you);
@@ -239,10 +253,10 @@ function sendMove(event, tries = 0) {
 
 // ---------------------------------------------------------------- the on-court HUD
 const ui = { turn: $('#turn'), score: $('#score'), hint: $('#hint'), toast: $('#toast'), actions: $('#actions'), power: $('#power'), powerFill: $('#power i'), powerLoft: $('#power b'), powerText: $('#power span'),
-  banner: $('#banner'), summary: $('#summary'), drawer: $('#drawer'), drawerBody: $('#drawer-body'), more: $('#btn-more'), map: $('#map'), mapBtn: $('#btn-map') };
+  banner: $('#banner'), summary: $('#summary'), pop: $('#pop'), bumper: $('#bumper'), drawer: $('#drawer'), drawerBody: $('#drawer-body'), more: $('#btn-more'), map: $('#map'), mapBtn: $('#btn-map') };
 const data = { howTo: [], stats: [], log: [], mapDraw: null, mapOn: false, sub: '' };
 const TITLE = document.title;
-let toastTimer = 0, holdTimer = 0, drawerOpen = null;
+let toastTimer = 0, holdTimer = 0, drawerOpen = null, popTimer = 0, bumperGen = 0;
 const typing = e => e.target instanceof HTMLElement && !!e.target.closest('button,input,summary');
 
 const hud = {
@@ -305,6 +319,30 @@ const hud = {
    * Returns { redraw() } to draw the canvas again (art that has just loaded), or null when nothing was shown.
    */
   summary(spec) { if (!spec) { summaryShut(); return null; } return summaryOpen(spec); },
+  /** A card that drops in over the play for a moment: { icon, title, line, seconds }. null takes it down. */
+  pop(p) {
+    clearTimeout(popTimer); ui.pop.textContent = ''; ui.pop.classList.remove('out'); ui.pop.hidden = !p; if (!p) return;
+    ui.pop.append(el('i', 'pop-icon', p.icon || ''), el('b', null, p.title), el('span', null, p.line || ''));
+    ui.pop.firstElementChild.setAttribute('aria-hidden', 'true');
+    popTimer = setTimeout(() => { ui.pop.classList.add('out'); popTimer = setTimeout(() => { ui.pop.hidden = true; }, 320); }, (p.seconds || 3.5) * 1000);
+  },
+  /**
+   * A short clip over the whole play (the croquet win): { src, poster, label, onDone }. Muted so it can start on its own;
+   * a tap on the sound button turns the sound on, Skip or the end of the clip closes it. If the phone will not play it
+   * (iPhone Low Power Mode) the poster shows for a moment instead. onDone is called once. null takes it down quietly.
+   */
+  bumper(b) {
+    const gen = ++bumperGen; ui.bumper.textContent = ''; ui.bumper.hidden = !b;
+    if (!b) return;
+    const finish = () => { if (gen !== bumperGen) return; bumperGen++; ui.bumper.hidden = true; ui.bumper.textContent = ''; if (b.onDone) b.onDone(); };
+    const v = /** @type {HTMLVideoElement} */ (el('video')); v.src = b.src; v.poster = b.poster || ''; v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+    v.setAttribute('aria-label', b.label || 'Video'); v.onended = finish;
+    const skip = btn('bumper-skip', 'Skip', finish), sound = btn('bumper-sound', '\u{1F507}', () => { v.muted = !v.muted; sound.textContent = v.muted ? '\u{1F507}' : '\u{1F50A}'; });
+    sound.setAttribute('aria-label', 'Sound on or off');
+    ui.bumper.append(v, sound, skip); closeDrawer();
+    const p = v.play(); if (p && p.catch) p.catch(() => setTimeout(finish, 1800));
+    setTimeout(finish, 9000);   // whatever happens, the match never waits on the clip
+  },
   /** It is this phone's turn: say so even if the player has looked away. */
   attention(text) {
     if (!document.hidden) return;
@@ -493,12 +531,14 @@ function begin(kind, players, net, court) {
   home.hidden = true; play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   if (!stage) stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
   stage.show(); stage.resize();
-  data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); closeDrawer(); ui.toast.hidden = true;
+  data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
   const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court) };
   game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet(o);
   window.__game = game; window.__stage = stage;   // test hooks
   if (location.hash !== '#play') history.pushState(null, '', '#play');
 }
+/** Test hook: start a match on this phone without the home screen, e.g. __play('croquet', [{ name: 'Ann', look: 'polo' }, { name: 'Brad', look: 'brad' }], 'yard'). */
+window.__play = (kind, players, court) => { if (game) { game.dispose(); game = null; } begin(kind, players, null, court); };
 function startLocal() {
   const n = setup.count[setup.game];
   begin(setup.game, setup.players.slice(0, n).map((p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: p.look })), null, setup.court[setup.game]);
@@ -510,7 +550,7 @@ function startOnline() {
 }
 function quit() {
   if (game) { game.dispose(); game = null; window.__game = null; }
-  hud.actions([]); hud.power(null); hud.hint(''); hud.turn(null); hud.summary(null); closeDrawer(); document.title = TITLE;
+  hud.actions([]); hud.power(null); hud.hint(''); hud.turn(null); hud.summary(null); hud.pop(null); hud.bumper(null); closeDrawer(); document.title = TITLE;
   play.hidden = true; home.hidden = false; document.documentElement.classList.remove('playing');
   if (location.hash === '#play') history.replaceState(null, '', location.pathname + location.search);
   renderHome();
