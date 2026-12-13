@@ -652,12 +652,15 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (away) botSeats.add(id); else botSeats.delete(id);
     hud.log(line); hud.toast(line); return true;
   }
+  /** A match this phone took as won goes on, says the room (its winning shot never got there): the video and the result come down. */
+  const liveAgain = () => { hud.banner(null); if (hud.bumper) hud.bumper(null); bumped = false; };
   function pump() {
     if (disposed || !queue.length || playing || (phase !== 'wait' && phase !== 'over')) return;
     if (queue.length > 1 || !isMove(queue[0])) {
-      const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), last = all.filter((e, i) => i > reset && isMove(e)).pop();
+      const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), moves = all.filter((e, i) => i > reset && isMove(e)), last = moves.pop(), prior = moves.pop(), over = s.phase === 'over';
       if (reset >= 0) { hud.banner(null); if (hud.bumper) hud.bumper(null); world = makeWorld(); s = newGame(); bumped = false; meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
-      const was = roundOf();
+      // the round card is for a round the last of these shots ended. One that ended further back is old news (a phone catching up after a reload)
+      const was = prior ? prior.after.s.round ?? 1 : roundOf();
       if (last) { applySnap(last.after); hud.log(last.line); }
       // who left and who came back, every one of them, in the order it happened (a backlog skips the shots between, never these)
       for (const e of all) if (seatEvent(e)) seatChange(e);
@@ -665,11 +668,15 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
         if (s.phase === 'over') { paint(); stage.invalidate(); return; }   // a finished match: the result stays up, with the names as they now are
         proceed(true); return;   // the same lawn, but someone else may act now: a bot for the one who left, or the one who came back
       }
-      hud.banner(null); if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return;
+      hud.banner(null); if (over && s.phase !== 'over') liveAgain();
+      if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return;
     }
     const ev = queue.shift();
     if (ev.t === 'forfeit' && ev.by === s.turn && s.phase !== 'over') { mishap(ev); return; }   // Brad's lost turn, shown here as it was played
-    if (ev.t === 'forfeit' || ev.by !== s.turn || s.phase === 'over' || !playable(ev)) { const was = roundOf(); applySnap(ev.after); hud.log(ev.line); if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return; }   // out of step: take their lie
+    if (ev.t === 'forfeit' || ev.by !== s.turn || s.phase === 'over' || !playable(ev)) {   // out of step: take their lie
+      const was = roundOf(), over = s.phase === 'over'; applySnap(ev.after); hud.log(ev.line); if (over && s.phase !== 'over') liveAgain();
+      if (roundDone(was)) roundEnd(() => proceed(true)); else proceed(true); return;
+    }
     if (s.phase === 'choose' && s.pending) {   // the shot after a hit says which choice was made: a send names its kind, a mallet head moved the ball
       const b = body(ev.by), moved = !!b && Math.hypot(b.x - ev.from.x, b.z - ev.from.z) > 0.001;
       hud.log(choiceLine(shown(s.turn), shown(s.pending.ball), ev.k || (moved ? 'mallet' : 'lie')));

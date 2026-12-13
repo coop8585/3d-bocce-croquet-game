@@ -19,16 +19,17 @@ const NAMES = ['Ann', 'Bob', 'Cap', 'Brad'], LOOK = ['polo', 'shades', 'cap', 'b
  * bots: the seats a bot plays as the match stands. more: { mode, court, card }; card: the round card stays up until the
  * test closes it (without it no card shows, as when the screen has something else on it).
  * Returns the game, the moves it handed over to be sent, a way to run its clock until something is true, and what the
- * screen was asked to show: seen.cards (round cards), seen.clips (the win video), seen.banners, seen.scores, seen.pops.
+ * screen was asked to show: seen.cards (round cards), seen.clips (the win video), seen.banners, seen.scores, seen.pops,
+ * and seen.down ('clip' or 'banner' each time one was taken off the screen).
  */
 function phone(seat, bots, more = {}) {
   const stage = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(50, 0.46, 0.1, 500), controls: { enabled: true },
     invalidate: noop, shadowFocus: noop, place: noop, goTo: noop, stepAnim: noop, setMood: noop, resetMood: noop, onFrame: () => noop };
-  const seen = { cards: [], clips: [], banners: [], scores: [], pops: [] };
+  const seen = { cards: [], clips: [], banners: [], scores: [], pops: [], down: [] };
   const screen = {
     summary: spec => { if (!spec || !more.card) return null; seen.cards.push(spec); return { redraw: noop }; },
-    bumper: clip => { if (clip) seen.clips.push(clip); },   // the test ends the clip by calling its onDone
-    banner: b => { if (b) seen.banners.push(b); },
+    bumper: clip => { if (clip) seen.clips.push(clip); else seen.down.push('clip'); },   // the test ends the clip by calling its onDone
+    banner: b => { if (b) seen.banners.push(b); else seen.down.push('banner'); },
     score: items => { seen.scores.push(items); },
     pop: p => { if (p) seen.pops.push(p); },
   };
@@ -209,6 +210,53 @@ test('the win: the video once, then the result; after a rematch, started here or
   assert.ok(until(() => game.phase === 'aim' && game.state.winner === null, 10), `stuck in "${game.phase}"`);
   seen.clips[1].onDone();   // the old clip ending late changes nothing
   assert.equal(game.phase, 'aim'); assert.equal(seen.banners.length, 1);
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(seen.clips.length, 3);
+});
+test('a phone catching up on several shots at once shows a round card only when the last of them ended the round', () => {
+  // a reload, or walking back in: the room's record arrives in one piece. Round 1 ended two shots ago and round 2 is under way
+  const a = phone(1, [2, 3], { card: true });
+  assert.ok(a.until(() => a.game.phase === 'wait', 10));
+  const one = copy(a.game.snapshot()); one.s.turn = 3; one.s.turns = 4; one.s.strokesPlayed = 3; for (const p of one.s.players) p.turnsBegun = 1;
+  const two = copy(one); two.s.turn = 0; two.s.turns = 5; two.s.strokesPlayed = 4; two.s.round = 2; two.s.players[0].turnsBegun = 2;
+  const three = copy(two); three.s.turn = 1; three.s.turns = 6; three.s.strokesPlayed = 5; three.s.players[1].turnsBegun = 2;
+  a.game.remote([jump(one), jump(two), jump(three)]);
+  assert.ok(a.until(() => a.game.phase === 'aim' && a.game.state.turn === 1, 10), `stuck in "${a.game.phase}"`);
+  assert.equal(a.seen.cards.length, 0, 'a card for a round that ended two shots ago');
+  // the same record as far as the shot that ended the round: the card is the news
+  const b = phone(1, [2, 3], { card: true });
+  assert.ok(b.until(() => b.game.phase === 'wait', 10));
+  b.game.remote([jump(one), jump(two)]);
+  assert.ok(b.until(() => b.game.summary, 10), `no round card; stuck in "${b.game.phase}"`);
+  assert.equal(b.seen.cards.length, 1); assert.equal(b.seen.cards[0].kicker, 'Round 1 complete');
+  b.seen.cards[0].onDone();
+  assert.ok(b.until(() => b.game.phase === 'wait' && b.game.state.turn === 0, 10), `stuck in "${b.game.phase}"`);
+});
+test('a phone that took the match as won, when the room says it goes on: the video and the result come down, and the real win has its video', () => {
+  const { game, until, seen } = phone(0, [1, 2]);
+  assert.ok(until(() => game.phase === 'aim', 10));
+  const lie = copy(game.snapshot()), won = copy(lie); won.s.phase = 'over'; won.s.winner = [0, 2];
+  const count = what => seen.down.filter(d => d === what).length;
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10)); assert.equal(seen.clips.length, 1);
+  // the winning shot never reached the room, and the next shot the room sends is of a match still being played
+  const on = copy(lie); on.s.turn = 3; on.s.turns += 1; on.s.strokesPlayed += 1;
+  let clips = count('clip');
+  game.remote([jump(on)]);
+  assert.ok(until(() => game.phase === 'wait' && game.state.turn === 3, 10), `stuck in "${game.phase}"`);
+  assert.equal(count('clip'), clips + 1, 'the video stayed up');
+  seen.clips[0].onDone();   // the old clip ending late changes nothing
+  assert.equal(seen.banners.length, 0); assert.equal(game.phase, 'wait');
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(seen.clips.length, 2, 'the real win has no video');
+  // the same with the result already on the screen
+  seen.clips[1].onDone(); assert.equal(seen.banners.length, 1);
+  const banners = count('banner');
+  game.remote([jump(on)]);
+  assert.ok(until(() => game.phase === 'wait' && game.state.turn === 3, 10), `stuck in "${game.phase}"`);
+  assert.ok(count('banner') > banners, 'the result stayed up');
   game.remote([jump(won)]);
   assert.ok(until(() => game.phase === 'over', 10));
   assert.equal(seen.clips.length, 3);

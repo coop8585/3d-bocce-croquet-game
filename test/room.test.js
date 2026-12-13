@@ -31,7 +31,7 @@ async function call(store, req, now) {
   return { status: res.status, body: await res.json() };
 }
 
-const V = 2;   // the croquet rules version a phone sends (CROQUET_VERSION)
+const V = 3;   // the croquet rules version a phone sends (CROQUET_VERSION)
 async function started(store, game = 'bocce', seats = 2, now = Date.now()) {
   const v = game === 'croquet' ? V : undefined;
   const c = await call(store, post({ op: 'create', game, seats, v, name: 'Ann' }), now);
@@ -265,7 +265,7 @@ test('croquet modes and seats', async () => {
   const s = memStore();
   assert.equal((await teams(s, 5)).status, 400); assert.equal((await teams(s, 2)).status, 400);
   const r = await teams(s, 6); assert.equal(r.status, 201);
-  assert.equal(r.body.room.mode, 'teams'); assert.equal(r.body.room.v, 2); assert.deepEqual(r.body.room.bots, []);
+  assert.equal(r.body.room.mode, 'teams'); assert.equal(r.body.room.v, V); assert.deepEqual(r.body.room.bots, []);
   assert.equal((await teams(s, 8)).status, 201);
   assert.equal((await call(s, post({ op: 'create', game: 'croquet', seats: 3, v: V }))).body.room.mode, 'race');
   assert.equal((await call(s, post({ op: 'create', game: 'croquet', mode: 'golf', seats: 3, v: V }))).body.room.mode, 'race');
