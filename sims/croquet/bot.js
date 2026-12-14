@@ -8,7 +8,7 @@
 //   while the turn goes on, a ball it has not used yet lying near where it stops (a pivot or pioneer to keep a break going);
 //   when the turn ends, not leaving its ball close to an opponent's (who would send it away) and not losing a bonus shot by
 //   running a ball off the lawn (USCA 8.1); half a wicket for a ball stopped in the jaws (it finishes next shot, USCA 4.1).
-// It knows which balls are spent this turn (each earns the choice once: Coop's deadness) and that a hit is worth nothing
+// It knows a turn has one hit (once it is used, no ball is worth hitting) and that a hit is worth nothing
 // before its ball has run wicket 1 (USCA 5.3). After a hit it can lie, take a mallet head, send an opponent away with a
 // foot on (or with no foot, its own ball rolling on toward its wicket: a split), or send a stranded partner on its way.
 import { SEQ, WICKETS, STAKES, WICKET, R, makeWorld, reach } from './course.js';
@@ -91,8 +91,8 @@ function plainShots(s, world, court, from) {
       shots.push(at(g.spot, 0), at(g.spot, -0.12 * dist(from, g.spot)), at({ x: g.spot.x + side * 0.6, z: g.spot.z }, 0));
     }
   }
-  // a ball it has not used this turn is worth hitting, once its own ball is in the game (through wicket 1)
-  const near = s.players[me].next === 0 ? [] : world.balls.filter(o => o.id !== me && !s.hit.includes(o.id) && dist(from, o) <= HIT_RANGE)
+  // a ball is worth hitting once its own ball is in the game (through wicket 1), and only while the turn's one hit is unused
+  const near = s.players[me].next === 0 || s.hit.length > 0 ? [] : world.balls.filter(o => o.id !== me && dist(from, o) <= HIT_RANGE)
     .sort((p, q) => dist(from, p) - dist(from, q) || p.id - q.id).slice(0, HIT_MOST);
   for (const o of near) shots.push(at(o, HIT_PAST));
   if (!shots.length) shots.push({ a: 0, p: 0.3 });
@@ -106,7 +106,7 @@ function tryMove(s, world, court, move, option) {
   return { c, w, ...playMove(c, w, move) };
 }
 
-const PIVOT = 3, PIVOT_V = 10;       // a ball not yet used, within 3 m of where the ball stops while the turn goes on: up to +10
+const PIVOT = 3, PIVOT_V = 10;       // while the turn goes on and its one hit is unused, a ball within 3 m of where it stops: up to +10
 const EXPOSED = 2.5, EXPOSED_V = 8;  // its ball left within 2.5 m of an opponent's when the turn ends: up to -8 each
 const HALF_WICKET = 45;              // stopped in the jaws of its wicket: half the worth of running it
 const LOST_BONUS = 60;               // ran a wicket or the far stake but put a ball off the lawn, which ends the turn
@@ -124,8 +124,8 @@ function worth(t, me) {
   if (!b || c.phase === 'over') return v;
   const others = w.balls.filter(o => o.id !== me && c.players[o.id] && !c.players[o.id].finished);
   if (!result.turnOver && c.turn === me) {   // the break goes on: a fresh ball close by is the next shot after this one
-    if (c.players[me].next > 0 && c.phase === 'stroke') {
-      const near = others.filter(o => !c.hit.includes(o.id)).reduce((m, o) => Math.min(m, dist(b, o)), Infinity);
+    if (c.players[me].next > 0 && c.phase === 'stroke' && c.hit.length === 0) {
+      const near = others.reduce((m, o) => Math.min(m, dist(b, o)), Infinity);
       if (near < PIVOT) v += PIVOT_V * (1 - near / PIVOT);
     }
   } else {                                      // the turn is over: do not leave the ball where an opponent can use it

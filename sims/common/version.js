@@ -5,4 +5,5 @@
 // 3: those joined with doubles, the round count and the lost turn.
 // 4: side spin on a shot (s), USCA alignment (a wicket counts once clear through: begun; one bonus shot at most; a ball
 //    off the lawn ends the turn; nothing for a hit before wicket 1), and no spectators (no mood on a shot).
-export const CROQUET_VERSION = 4;
+// 5: one hit a turn, whichever ball (a second hit earns nothing).
+export const CROQUET_VERSION = 5;
