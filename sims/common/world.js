@@ -9,13 +9,24 @@
 // down) first SLIDES: kinetic friction, several times stronger, slows it while it spins it up, until the surface speed of
 // the ball matches the ground. For a solid sphere that happens at 5/7 of the speed the skid began with, whatever the
 // friction; from there it rolls. The skid is off unless a surface asks for it (o.slide).
+//
+// Side spin (croquet only, o.curl). A mallet swung across the line of aim meets the ball a glancing blow and leaves it
+// spinning about a near-vertical axis as well as rolling. On the ground that spin works through the contact patch: the
+// turf pushes the ball sideways, square to its path, the way air pushes a spinning ball in flight (a Magnus-style force;
+// the air's own share is negligible for a 1 lb ball at walking pace, so the grip of the surface is what does it). The
+// push turns the path at a rate set by the surface (rate), falls away as the ball slows (half: the speed at which it is
+// half strength), bites less while the ball still skids on short pile (skid), and the spin itself bleeds off as the
+// blades or the pile scrub it (decay, per second). A ball with no spin rolls exactly as it always did.
 
 export const G = 9.81;
 /** A solid sphere set sliding without spin is rolling cleanly once it has slowed to this share of its speed. */
 export const GRIP = 5 / 7;
 
-/** @typedef {{id:number|string,x:number,z:number,y:number,vx:number,vz:number,vy:number,r:number,m:number,air:boolean,moving:boolean,live:boolean,out:boolean,skid:number}} Ball
- * skid: the speed at which a sliding ball starts to roll (0 when it is rolling already) */
+/** @typedef {{id:number|string,x:number,z:number,y:number,vx:number,vz:number,vy:number,r:number,m:number,air:boolean,moving:boolean,live:boolean,out:boolean,skid:number,spin:number}} Ball
+ * skid: the speed at which a sliding ball starts to roll (0 when it is rolling already). spin: side spin, -1..1 of a full
+ * glancing blow; positive turns the path to the ball's left (see o.curl) */
+/** @typedef {{rate:number, half:number, decay:number, skid:number}} Curl how a surface turns a ball with side spin:
+ * rate, rad/s of turn at full spin and full pace; half, m/s; decay, 1/s; skid, the share that bites while the ball skids */
 
 export class World {
   /**
@@ -36,6 +47,7 @@ export class World {
    * @param {number} [o.restitution]    ball on ball
    * @param {number} [o.bounce]         share of vertical speed kept at a landing
    * @param {number} [o.land]           how much a landing ball digs in: the share of its along-ground speed lost is land * sin^2(descent angle)
+   * @param {Curl|null} [o.curl]        side spin on this surface (null or missing: spin does nothing)
    */
   constructor(o) {
     this.decel = o.decel; this.dt = o.dt || 1 / 240;
@@ -43,21 +55,22 @@ export class World {
     this.height = o.height || (() => FLAT);
     this.walls = o.walls || null; this.posts = o.posts || []; this.gates = o.gates || [];
     this.restitution = o.restitution ?? 0.9; this.bounce = o.bounce ?? 0.3; this.land = o.land ?? 0.5;
+    this.curl = o.curl || null;
     /** @type {Ball[]} */ this.balls = [];
     /** @type {object[]} */ this.events = [];
     this.time = 0;
   }
   /** @returns {Ball} */
   add(id, x, z, r, m = 1) {
-    const b = { id, x, z, y: 0, vx: 0, vz: 0, vy: 0, r, m, air: false, moving: false, live: true, out: false, skid: 0 };
+    const b = { id, x, z, y: 0, vx: 0, vz: 0, vy: 0, r, m, air: false, moving: false, live: true, out: false, skid: 0, spin: 0 };
     this.balls.push(b); return b;
   }
   get(id) { return this.balls.find(b => b.id === id); }
   get moving() { return this.balls.some(b => b.live && (b.moving || b.air)); }
-  /** Send a ball rolling along the turf. */
-  strike(b, vx, vz) { b.vx = vx; b.vz = vz; b.vy = 0; b.air = false; b.moving = true; this.skid(b); }
+  /** Send a ball rolling along the turf, with side spin (-1..1) if the stroke gave it any. */
+  strike(b, vx, vz, spin = 0) { b.vx = vx; b.vz = vz; b.vy = 0; b.air = false; b.moving = true; b.spin = this.curl ? Math.max(-1, Math.min(1, spin)) : 0; this.skid(b); }
   /** Send a ball through the air from height y. */
-  launch(b, x, z, y, vx, vy, vz) { b.x = x; b.z = z; b.y = y; b.vx = vx; b.vy = vy; b.vz = vz; b.air = true; b.moving = true; b.skid = 0; }
+  launch(b, x, z, y, vx, vy, vz) { b.x = x; b.z = z; b.y = y; b.vx = vx; b.vy = vy; b.vz = vz; b.air = true; b.moving = true; b.skid = 0; b.spin = 0; }
   /** Ball b has just been set moving along the ground with no spin: it slides until it is down to 5/7 of this speed. */
   skid(b) { b.skid = this.slide > 0 ? GRIP * Math.hypot(b.vx, b.vz) : 0; }
 
@@ -78,7 +91,7 @@ export class World {
         const g = this.height(b.x, b.z), ax = -G * g.gx, az = -G * g.gz, v = Math.hypot(b.vx, b.vz), slope = Math.hypot(ax, az);
         let grip = b.skid > 0 && v < 0.02;
         if (v < 0.02) {
-          if (slope <= this.decel * 0.9) { b.vx = b.vz = 0; b.skid = 0; b.moving = false; continue; }
+          if (slope <= this.decel * 0.9) { b.vx = b.vz = 0; b.skid = 0; b.spin = 0; b.moving = false; continue; }
           const k = (slope - this.decel) > 0 ? (slope - this.decel) / slope : 0.02; // creeps downhill only where the grade beats the grass
           b.vx += ax * k * dt; b.vz += az * k * dt;
         } else {
@@ -87,8 +100,9 @@ export class World {
           let f = this.decel + this.drag * v;
           if (b.skid) { f = Math.min(this.slide, Math.max(0, v - b.skid) / dt); grip = f < this.slide; }
           const nvx = b.vx + (ax - f * b.vx / v) * dt, nvz = b.vz + (az - f * b.vz / v) * dt;
-          if (nvx * b.vx + nvz * b.vz <= 0 && slope <= this.decel * 0.9) { b.vx = b.vz = 0; b.skid = 0; b.moving = false; continue; }
+          if (nvx * b.vx + nvz * b.vz <= 0 && slope <= this.decel * 0.9) { b.vx = b.vz = 0; b.skid = 0; b.spin = 0; b.moving = false; continue; }
           b.vx = nvx; b.vz = nvz;
+          if (b.spin) this.turn(b, dt);
         }
         b.x += b.vx * dt; b.z += b.vz * dt;
         if (grip) { b.skid = 0; ev.push({ type: 'grip', ball: b.id, x: b.x, z: b.z, t: this.time }); }
@@ -108,7 +122,7 @@ export class World {
         if (d >= min || d === 0) continue;
         const nx = dx / d, nz = dz / d, vn = b.vx * nx + b.vz * nz;
         b.x = p.x + nx * min; b.z = p.z + nz * min;
-        if (vn < 0) { b.vx -= (1 + p.e) * vn * nx; b.vz -= (1 + p.e) * vn * nz; ev.push({ type: 'post', ball: b.id, post: p.id, speed: -vn, t: this.time }); }
+        if (vn < 0) { b.vx -= (1 + p.e) * vn * nx; b.vz -= (1 + p.e) * vn * nz; b.spin *= SPIN_KEPT; ev.push({ type: 'post', ball: b.id, post: p.id, speed: -vn, t: this.time }); }
       }
       // boards
       const w = this.walls;
@@ -121,6 +135,7 @@ export class World {
         if (b.x + b.r > w.x1 && b.vx > 0) { ev.push({ type: 'wall', ball: b.id, side: 'x1', speed: b.vx, t: this.time }); b.x = w.x1 - b.r; b.vx *= -w.e; b.vz *= keep; }
         if (b.z - b.r < w.z0 && b.vz < 0) { ev.push({ type: 'wall', ball: b.id, side: 'z0', speed: -b.vz, t: this.time }); b.z = w.z0 + b.r; b.vz *= -w.e; b.vx *= keep; }
         if (b.z + b.r > w.z1 && b.vz > 0) { ev.push({ type: 'wall', ball: b.id, side: 'z1', speed: b.vz, t: this.time }); b.z = w.z1 - b.r; b.vz *= -w.e; b.vx *= keep; }
+        if (ev.length > n0) b.spin *= SPIN_KEPT;
         if (w.reskid && ev.length > n0 && !b.air) this.skid(b);
       }
     }
@@ -148,6 +163,7 @@ export class World {
           else if (b.air && !a.air) { b.vy -= (1 + this.restitution) * vn * ny; b.y += Math.max(0, min - d) * Math.abs(ny); }
           else { if (a.air) a.vy -= J * ia * ny; if (b.air) b.vy += J * ib * ny; }
           a.moving = b.moving = true;
+          a.spin *= SPIN_KEPT; b.spin *= SPIN_KEPT;   // a glancing contact scrubs most of the side spin off a spinning ball
           if (still && this.slide > 0) this.skid(still);
           // a ball hit in mid-skid keeps the spin it has, so the speed at which it will grip moves by 5/7 of the pace
           // the hit gave it or took from it; one sent off faster than its skid began has had a fresh start, so it skids
@@ -161,6 +177,14 @@ export class World {
     }
     this.time += dt;
   }
+  /** Side spin turns the path of a rolling ball b (it has some, and the surface has a curl) and bleeds away. */
+  turn(b, dt) {
+    const c = this.curl, v = Math.hypot(b.vx, b.vz);
+    if (!c || v < 0.02) { b.spin = 0; return; }
+    const th = c.rate * b.spin * (v / (v + c.half)) * (b.skid ? c.skid : 1) * dt, cs = Math.cos(th), sn = Math.sin(th), vx = b.vx;
+    b.vx = vx * cs + b.vz * sn; b.vz = b.vz * cs - vx * sn;   // turned toward the ball's left for spin > 0
+    b.spin *= Math.exp(-c.decay * dt); if (Math.abs(b.spin) < 1e-3) b.spin = 0;
+  }
   /** Step until every ball is at rest (or maxT seconds pass, when whatever still creeps is stopped). Returns the events. */
   settle(maxT = 30) {
     const end = this.time + maxT;
@@ -168,9 +192,11 @@ export class World {
     this.halt();
     return this.events;
   }
-  halt() { for (const b of this.balls) { b.vx = b.vz = b.vy = 0; b.skid = 0; b.moving = false; if (b.air) { b.air = false; b.y = 0; } } }
+  halt() { for (const b of this.balls) { b.vx = b.vz = b.vy = 0; b.skid = 0; b.spin = 0; b.moving = false; if (b.air) { b.air = false; b.y = 0; } } }
 }
 const FLAT = { h: 0, gx: 0, gz: 0 };
+/** The share of side spin a ball keeps through a hit on a ball, a wire, a stake or the curb. */
+export const SPIN_KEPT = 0.4;
 /** The grip speed of a ball hit in mid-skid: it was skidding toward grip at speed was, and leaves the hit at now. */
 const reskid = (grip, was, now) => (now * GRIP > grip ? GRIP * now : Math.max(0, grip + GRIP * (now - was)));
 

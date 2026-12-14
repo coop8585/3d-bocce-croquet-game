@@ -11,6 +11,8 @@ globalThis.Image = /** @type {any} */ (class { constructor() { this.complete = t
 const { THREE } = await import('../lib/stage.js');
 const { createCroquet } = await import('../sims/croquet/game.js');
 const { forfeitTurn } = await import('../sims/croquet/rules.js');
+const { makeWorld, R, MASS } = await import('../sims/croquet/course.js');
+const { playMove } = await import('../sims/croquet/shots.js');
 
 const noop = () => {};
 const NAMES = ['Ann', 'Bob', 'Cap', 'Brad'], LOOK = ['polo', 'shades', 'cap', 'brad'];
@@ -274,13 +276,40 @@ test('a race of four is doubles: the scoreboard shows the two sides, and the win
   assert.ok(teams.until(() => teams.game.phase === 'aim', 10));
   assert.equal(teams.game.state.doubles, false); assert.equal(teams.seen.scores[teams.seen.scores.length - 1].length, 4);
 });
-test('the beach club: the aim line folds off the curb, a ball banks off it and stays on the lawn, and the guests hear about it', () => {
+test('the beach club: the aim line folds off the curb, a ball banks off it and stays on the lawn, with nobody watching from the walls', () => {
   const { game, sent, until } = phone(0, [1, 2, 3], { court: 'turf' });
   assert.ok(until(() => game.phase === 'aim', 10));
-  assert.ok(game.crowd, 'the guests are on the walls');
+  assert.equal(/** @type {any} */ (game).crowd, undefined, 'no spectators on the walls');
   game.pull(0.9);   // the power is set: the dots follow the bank
   game.stroke(1, 90);   // a full swing straight at the side curb
   assert.ok(until(() => sent.length === 1, 60), `stuck in "${game.phase}"`);
-  assert.match(sent[0].line, /curb/); assert.equal(sent[0].mood, 'bank');
+  assert.match(sent[0].line, /curb/); assert.equal(sent[0].mood, undefined);
   const b = sent[0].after.balls.find(q => q.id === 0); assert.ok(Math.abs(b.x) < 4.2 && b.z > 0 && b.z < 16.8, 'still on the lawn');
+});
+test('a curled shot travels with its spin, and the phone that watches it lands on the same lie', () => {
+  const a = phone(0, [2, 3]), b = phone(1, [2, 3]);   // Ann and Bob on their own phones, bots on the other two balls
+  assert.ok(a.until(() => a.game.phase === 'aim', 10)); assert.ok(b.until(() => b.game.phase === 'wait', 10));
+  const before = copy(a.game.snapshot());
+  a.game.stroke(0.7, null, 0.8);
+  assert.ok(a.until(() => a.sent.length === 1, 60), `stuck in "${a.game.phase}"`);
+  const shot = a.sent[0], mine = shot.after.balls.find(q => q.id === 0);
+  assert.equal(shot.s, 0.8); assert.equal(shot.k, undefined);
+  // the same move, played through the physics from the lawn as it was, comes to rest on the very same spot
+  const w = makeWorld('yard'); for (const q of before.balls) w.add(q.id, q.x, q.z, R, MASS);
+  playMove(before.s, w, { by: shot.by, a: shot.a, p: shot.p, from: shot.from, s: shot.s });
+  assert.deepEqual([w.get(0).x, w.get(0).z], [mine.x, mine.z]);
+  b.game.remote([shot]);   // and the watching phone plays it through without a hitch
+  assert.ok(b.until(() => b.game.phase !== 'wait' && !inTheAir(b.game), 60), `watching phone stuck in "${b.game.phase}"`);
+  const straight = phone(0, [2, 3]); assert.ok(straight.until(() => straight.game.phase === 'aim', 10));
+  straight.game.stroke(0.7, null, 0); assert.ok(straight.until(() => straight.sent.length === 1, 60));
+  assert.equal(straight.sent[0].s, undefined, 'a straight pull sends no spin');
+  assert.ok(mine.x - straight.sent[0].after.balls.find(q => q.id === 0).x > 0.01, 'the curled ball finished to the left of the straight one');
+});
+test('USCA: a ball off the backyard lawn ends the turn, and the phone says so', () => {
+  const { game, sent, until } = phone(0, [1, 2, 3]);
+  assert.ok(until(() => game.phase === 'aim', 10));
+  game.stroke(1, 90);   // full power straight at the side boundary from the start
+  assert.ok(until(() => sent.length >= 1, 60), `stuck in "${game.phase}"`);
+  assert.match(sent[0].line, /off the lawn and comes back in: turn over/);
+  assert.equal(sent[0].after.s.turn, 1);
 });

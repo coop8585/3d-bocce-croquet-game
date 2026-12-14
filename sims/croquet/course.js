@@ -49,16 +49,28 @@ const LEVEL = { h: 0, gx: 0, gz: 0 }, level = () => LEVEL;
 // ---- the surfaces ----
 // decel: rolling resistance, m/s^2. drag: extra rolling resistance for each m/s of speed, 1/s. slide: sliding friction,
 // m/s^2, for a ball just struck (it skids until it is down to 5/7 of its speed, then rolls; 0 = the grass grips at once).
-// height: the grade.
+// height: the grade. curl: what side spin does there (world.js, Curl): see CURL below.
 export const SURFACES = {
   // Coop's backyard, and Coop has not mowed in a while: about 2 in of grass. The blades hold the ball back hard, and the
   // faster it goes the more of them it has to flatten (drag), so a full swing goes about 32 ft and the slopes matter less.
-  yard: { decel: DECEL, drag: 0.04, slide: 0, height },
+  yard: { decel: DECEL, drag: 0.04, slide: 0, height, curl: null },
   // 1/8 in turf on poured concrete: dead level and quick. A struck ball skids on the short pile (0.3 g) before it grips,
   // then rolls and rolls: a full swing would go about 71 ft, further than the 55 ft lawn, so a 6 in concrete curb closes
   // the lawn in (CURB) and a ball banks off it instead of going out.
-  turf: { decel: 0.53, drag: 0, slide: 0.3 * G, height: level, curb: true },
+  turf: { decel: 0.53, drag: 0, slide: 0.3 * G, height: level, curb: true, curl: null },
 };
+/**
+ * Side spin from a pullback off the line of aim (the stroke's s, -1..1), per surface. Tuned so a full-spin full swing
+ * finishes about 1 1/2 ft off its line in Coop's 2 in grass and about 3 ft off it by the far end of the beach club
+ * (test/spin.test.js holds both), and a half-hearted wobble of the finger costs inches, not the shot.
+ *   Long grass grips at once and scrubs the spin off fast: a sharp bend early, then the ball runs on straight.
+ *   Short pile on concrete: the ball skids first and barely bends until it grips, then the spin lasts and the bend is long.
+ */
+export const CURL = {
+  yard: { rate: 0.082, half: 1.0, decay: 0.6, skid: 1 },
+  turf: { rate: 0.063, half: 1.0, decay: 0.25, skid: 0.25 },
+};
+SURFACES.yard.curl = CURL.yard; SURFACES.turf.curl = CURL.turf;
 /**
  * The beach club's curb: poured concrete 6 in high, its inner face on the boundary line all the way round, so a croquet
  * ball (which never leaves the ground) can never go out. e: the share of the speed INTO the curb that comes back (a
@@ -82,7 +94,7 @@ export function makeWorld(court = 'yard') {
     gates.push({ id: w.id, x: w.x, z: w.z, nx: 0, nz: 1, half: WICKET.width / 2 - WICKET.wire });
   }
   for (const id of ['start', 'turn']) posts.push({ id, x: STAKES[id].x, z: STAKES[id].z, r: STAKE_R, e: 0.4 });
-  return new World({ decel: s.decel, drag: s.drag, slide: s.slide, height: s.height, posts, gates, restitution: 0.86, dt: 1 / 300, walls: curbWalls(court) });
+  return new World({ decel: s.decel, drag: s.drag, slide: s.slide, height: s.height, curl: s.curl, posts, gates, restitution: 0.86, dt: 1 / 300, walls: curbWalls(court) });
 }
 /** The curb as the physics' walls (null on a court without one). */
 function curbWalls(court) {

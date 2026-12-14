@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Figure, LOOKS, LOOK_ORDER, GUESTS, heightOf } from '../lib/figure.js';
+import * as figure from '../lib/figure.js';
+import { Figure, LOOKS, LOOK_ORDER, heightOf } from '../lib/figure.js';
 import { poseSpectator, REACTIONS } from '../sims/common/react.js';
 
 const IN = 0.0254;
@@ -30,19 +31,18 @@ test('builds: Brad is the softest through the middle, Haus the broadest, everyon
   assert.equal(LOOKS.haus.glasses, true); assert.equal(LOOKS.haus.hair, 'buzz');
 });
 
-// ---- the beach club's guests ----
-const meshes = f => { let n = 0; f.root.traverse(o => { if (o.isMesh) { let on = true; for (let q = o; q && q !== f.root; q = q.parent) if (!q.visible) on = false; if (on) n++; } }); return n; };
-test('guests: spectators only, never a player look, and in swimwear', () => {
-  for (const id of Object.keys(GUESTS)) { assert.equal(LOOKS[id], undefined, `${id} is not a player`); assert.equal(GUESTS[id].swim, true); assert.ok(!LOOK_ORDER.includes(id)); }
-  assert.ok(Object.keys(GUESTS).length >= 6);
+// ---- no spectators: the six players are the only people built ----
+test('looks: only the six players, no spectator looks and no swimwear', () => {
+  assert.equal(/** @type {any} */ (figure).GUESTS, undefined, 'the beach club guests are gone');
+  assert.deepEqual(Object.keys(LOOKS).sort(), [...LOOK_ORDER].sort());
+  for (const L of Object.values(LOOKS)) { assert.notEqual(L.top, 'swim'); assert.equal(/** @type {any} */ (L).swim, undefined); assert.equal(/** @type {any} */ (L).guest, undefined); }
 });
-test('guests: a simplified figure draws in a dozen meshes or fewer, casts no shadow, and still poses', () => {
-  const full = new Figure({ look: 'coral' }), lite = new Figure({ look: 'coral' }).simplify();
-  assert.ok(meshes(full) > 60, `full figure ${meshes(full)}`); assert.ok(meshes(lite) <= 12, `simplified figure ${meshes(lite)}`);
-  lite.root.traverse(o => { if (o.isMesh) assert.equal(o.castShadow, false); });
+test('figures: a player can still be posed as an onlooker (Brad\'s mishap), every reaction, seated or standing', () => {
+  const fig = new Figure({ look: 'polo' });
+  assert.equal(/** @type {any} */ (fig).simplify, undefined, 'the crowd-only cheap figure is gone');
   for (const kind of REACTIONS) for (const seat of [null, 0.42]) {
-    poseSpectator(lite, { x: 1, z: 2, yaw: 90, ground: 0, seat }, kind, 0.7, 0.3);
-    const h = lite.j.head.getWorldPosition(lite.root.position.clone());
+    poseSpectator(fig, { x: 1, z: 2, yaw: 90, ground: 0, seat }, kind, 0.7, 0.3);
+    const h = fig.j.head.getWorldPosition(fig.root.position.clone());
     assert.ok(Number.isFinite(h.y) && h.y > (seat ? 0.8 : 1.2) && h.y < 1.9, `${kind} ${seat ? 'seated' : 'standing'}: head at ${h.y.toFixed(2)}`);
   }
 });

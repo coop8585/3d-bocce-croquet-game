@@ -3,8 +3,15 @@
 // through the physics and hands the events here in the order they happened.
 //
 // A turn starts with one shot.
-//   Running your next wicket in order, the right way: one more shot (two wickets in one shot: two).
-//   Hitting the far stake in order: one more shot.
+//   Running your next wicket in order, the right way: one more shot. It counts once the ball has stopped clear through
+//   (USCA 4.1); a ball that stops in the jaws has begun it and finishes it when it next comes to rest clear through.
+//   Hitting the far stake in order: one more shot. Bonus shots are not cumulative (USCA 6.1c): two wickets in one shot,
+//   or a wicket and the far stake, still give one.
+//   A ball that goes off the lawn ends the turn (USCA 8.1), unless the striker's ball had hit another ball first, or the
+//   shot was a send. It still comes back a mallet head inside (shots.js bringIn).
+//   A ball that has not yet run wicket 1 may hit another ball but earns nothing for it (USCA 5.3).
+//   Coop's house rules come before USCA wherever they meet: everything below about a hit, the four choices and the
+//   foot on the ball is his, and so is each ball earning that once a turn (no USCA deadness carried between turns).
 //   Hitting another ball: one thing, the striker's pick (OPTIONS):
 //     foot    send it away with a foot on your own ball, which stays put. That is the shot.
 //     roll    send it with no foot: both balls roll. That is the shot.
@@ -21,15 +28,19 @@
 //   teams  4, 6 or 8 balls. Everyone plays alone to the far stake; the order they hit it pairs them, first with last,
 //          second with second-to-last. Hitting the home stake puts a ball out. A pair wins when both are out.
 // A round is once through the order of play (round counts them, for the card at the end of each).
-import { SEQ, COLORS } from './course.js';
+import { SEQ, COLORS, WICKETS, WICKET, R } from './course.js';
 
 export const OPTIONS = ['foot', 'roll', 'mallet', 'lie'];
 const FAR = SEQ.findIndex(t => t.type === 'stake' && t.post === 'turn');
+/** USCA 4.1: a ball has run its wicket once it lies clear of the wicket's playing side, its centre this far past the line. */
+export const CLEAR = R - WICKET.wire;
+/** How far a ball at p lies past wicket target t, along the way it is run (m; negative: still in front of the line). */
+export function pastWicket(t, p) { const w = WICKETS.find(k => k.id === t.gate); return w ? (p.z - w.z) * t.dir : 0; }
 
 export function newMatch({ names = [], count = names.length || 2, mode = 'race' } = {}) {
   const n = Math.min(COLORS.length, Math.max(1, count)), m = mode === 'teams' ? 'teams' : 'race';
   return { mode: m,
-    players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false, rank: null, turnsBegun: i === 0 ? 1 : 0 })),
+    players: Array.from({ length: n }, (_, i) => ({ id: i, name: names[i] || COLORS[i].name, color: COLORS[i].name, next: 0, inPlay: false, finished: false, rank: null, turnsBegun: i === 0 ? 1 : 0, begun: false })),
     turn: 0, strokes: 1, hit: [], phase: 'stroke', pending: null, send: null, order: [], winner: null, turns: 1, strokesPlayed: 0,
     doubles: m === 'race' && n === 4, round: 1, winSide: null, turnStrokes: 0 };
 }
@@ -94,40 +105,63 @@ export function standings(s) {
 /**
  * Score one shot. events: the physics events in order (gate runs already netted, see netGateRuns):
  *   { type: 'gate', ball, gate, dir }, { type: 'post', ball, post }, { type: 'hit', a, b }  (ball ids are player ids).
+ * lie: where the balls came to rest ({ at: { [id]: {x, z} }, off: ids off the lawn }, shots.js lieOf). Without it every
+ * ball through a wicket's line counts as clear through it, and no ball is off the lawn.
  * Returns what happened, for the HUD: wickets and stake are the striker's own; hit is the ball the striker hit (or null);
- * others are balls knocked on to their next target; ranked reached the far stake and out went out, in the order it happened.
+ * others are balls knocked on to their next target; ranked reached the far stake and out went out, in the order it happened;
+ * begun stopped in the jaws of their wicket; early is a ball hit before the striker had run wicket 1 (it earns nothing);
+ * off went off the lawn, and offEnds says that ended the turn.
  */
-export function resolveStroke(s, events) {
+export function resolveStroke(s, events, lie = null) {
   if (s.phase !== 'stroke') throw new Error('not waiting for a shot');
-  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0 };
+  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0, begun: [], early: null, off: [], offEnds: false };
   // In a send the two balls start in contact, so touching that ball again is not a new hit.
-  const sent = s.send ? s.send.ball : null;
+  const sent = s.send ? s.send.ball : null, sending = !!s.send, at = lie ? lie.at : null;
   s.strokesPlayed += 1; s.turnStrokes = (s.turnStrokes ?? 0) + 1; s.send = null;
+  /** Ball q has made target t (kind: 'gate' or 'post'). */
+  const score = (q, t, kind) => {
+    if (q.next === FAR) { q.rank = s.order.length; s.order.push(q.id); out.ranked.push(q.id); }
+    q.next += 1; q.begun = false;
+    if (q.next >= SEQ.length) {
+      q.finished = true; out.out.push(q.id);
+      if (s.winner === null) { s.winner = winnerWith(s, q.id); if (s.winner !== null && s.doubles) s.winSide = sideOf(s, q.id); }
+    }
+    if (q.id === me) { if (kind === 'gate') out.wickets += 1; else out.stake = t.post; }
+    else out.others.push(q.id);
+  };
   for (const e of events) {
     if (e.type === 'gate' || e.type === 'post') {
       const q = s.players[e.ball], t = q && SEQ[q.next]; if (!q || !t || q.finished) continue;
       const ok = e.type === 'gate' ? (t.type === 'wicket' && t.gate === e.gate && t.dir === e.dir) : (t.type === 'stake' && t.post === e.post);
       if (!ok) continue;
       if (q.id === me && out.hit !== null) continue;   // once the striker's ball has hit another, nothing it does later in the shot counts
-      if (q.next === FAR) { q.rank = s.order.length; s.order.push(q.id); out.ranked.push(q.id); }
-      q.next += 1;
-      if (q.next >= SEQ.length) {
-        q.finished = true; out.out.push(q.id);
-        if (s.winner === null) { s.winner = winnerWith(s, q.id); if (s.winner !== null && s.doubles) s.winSide = sideOf(s, q.id); }
-      }
-      if (q.id === me) { if (e.type === 'gate') out.wickets += 1; else out.stake = t.post; }
-      else out.others.push(q.id);
+      // through the line but stopped short of clear: it has begun the wicket, and finishes it when it next rests clear (USCA 4.1)
+      if (e.type === 'gate' && at && at[q.id] && pastWicket(t, at[q.id]) < CLEAR) { if (!q.begun) { q.begun = true; out.begun.push(q.id); } continue; }
+      score(q, t, e.type);
     } else if (e.type === 'hit') {
       if (s.players[me].finished) continue;   // the striker's ball is out and gone: it cannot hit anything
       const other = e.a === me ? e.b : e.b === me ? e.a : null;
       if (other === null || other === sent || out.hit !== null || s.hit.includes(other) || !s.players[other] || s.players[other].finished) continue;
+      if (s.players[me].next === 0) { if (out.early === null) out.early = other; continue; }   // not in the game yet: no choice, no shot (USCA 5.3)
       out.hit = other; s.hit.push(other);
     }
   }
+  // a ball that began its wicket on an earlier shot finishes it by coming to rest clear through, or starts again if it went back
+  if (at) for (const q of s.players) {
+    if (!q.begun || q.finished || !at[q.id]) continue;
+    const t = SEQ[q.next]; if (!t || t.type !== 'wicket') { q.begun = false; continue; }
+    const d = pastWicket(t, at[q.id]);
+    if (d < 0) q.begun = false;
+    else if (d >= CLEAR && !(q.id === me && out.hit !== null)) score(q, t, 'gate');
+  }
   if (s.winner !== null) { s.phase = 'over'; out.turnOver = true; return out; }
   if (s.players[me].finished) { endTurn(s); out.turnOver = true; return out; }   // out of the game: the turn goes with it
-  out.earned = out.hit !== null ? 1 : Math.min(2, out.wickets + (out.stake === 'turn' ? 1 : 0));
-  s.strokes -= 1;
+  out.earned = out.hit !== null || out.wickets + (out.stake === 'turn' ? 1 : 0) > 0 ? 1 : 0;   // never more than one (USCA 6.1c)
+  // a ball off the lawn ends the turn, wickets and all, unless the striker had hit a ball first or this was a send (USCA 8.1)
+  out.off = lie ? lie.off.filter(id => s.players[id] && !s.players[id].finished) : [];
+  out.offEnds = out.off.length > 0 && out.hit === null && !sending;
+  if (out.offEnds) out.earned = 0;
+  s.strokes = out.offEnds ? 0 : s.strokes - 1;
   if (out.earned > 0) s.strokes = out.earned;
   // the choice needs the other ball on the lawn: one knocked out by this very shot leaves a plain shot instead
   if (out.hit !== null && !s.players[out.hit].finished) { s.phase = 'choose'; s.pending = { ball: out.hit }; return out; }

@@ -211,6 +211,8 @@ async function sendEvent(body, store, now) {
   if (ev.t === 'stroke') {   // croquet: a send says which kind (foot on the striker's ball, or none) and which ball is sent
     if (ev.k !== undefined && ev.k !== 'foot' && ev.k !== 'roll') fail(400, 'bad-event', 'Unknown kind of shot.');
     if (ev.k !== undefined ? !(Number.isInteger(ev.o) && ev.o >= 0 && ev.o <= 7) : ev.o !== undefined) fail(400, 'bad-event', 'A send names the ball it sends, and only a send does.');
+    // side spin from a pull off the line: a plain shot only (a send is played as Coop's house rules have it), -1..1
+    if (ev.s !== undefined && (ev.k !== undefined || !Number.isFinite(ev.s) || ev.s < -1 || ev.s > 1)) fail(400, 'bad-event', 'Spin is -1 to 1, and only on a plain shot.');
   }
   const res = await update(store, code, now, (room) => {
     const me = typeof body.token === 'string' ? room.players.find((p) => p.token === body.token) : null;
