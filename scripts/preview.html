@@ -7,6 +7,7 @@
        ...&players=4   how many players (croquet: up to 8 balls)
        ...&mode=teams  croquet: the Teams game (partners set at the far stake); anything else is the race
        ...&bots=1,2,3  croquet: the seats a bot plays
+       ...&looks=ari,polo   which players, by seat (lib/figure.js LOOKS); left out, the usual cast
      When the picture is ready the page title becomes "ready" and window.__stage.renderer.info.render.calls is the draw-call count,
      shown in the corner with the mesh count. -->
 <html lang="en">
@@ -28,7 +29,7 @@ import { createCroquet } from './sims/croquet/game.js';
 const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? q.get(k).split(',').map(Number) : d);
 const nothing = () => {}, hud = new Proxy({}, { get: (_, k) => (k === 'drag' || k === 'swing' ? () => nothing : nothing) });
 const stage = new Stage(document.getElementById('stage'), { preserve: true });
-const croquet = q.get('game') === 'croquet', looks = ['brad', 'polo', 'jbock', 'haus', 'shades', 'cap'], names = ['Brad', 'Matt', 'Josh K', 'Boehmer', 'Coop', 'Shades', 'Cap', 'Polo'];
+const croquet = q.get('game') === 'croquet', looks = q.has('looks') ? q.get('looks').split(',') : ['brad', 'polo', 'jbock', 'haus', 'shades', 'cap'], names = ['Brad', 'Matt', 'Josh K', 'Boehmer', 'Coop', 'Shades', 'Cap', 'Polo'];
 const n = Math.min(croquet ? 8 : 4, Number(q.get('players')) || 2);
 const players = Array.from({ length: n }, (_, i) => ({ name: names[i], look: looks[i % looks.length] }));
 const o = { stage, hud, players, net: null, onExit: nothing, court: q.get('court') || '' };

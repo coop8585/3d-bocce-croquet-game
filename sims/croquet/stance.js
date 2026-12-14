@@ -6,7 +6,7 @@
 // th is the swing angle in degrees: negative on the backswing (topDeg(power) at the top), 0 at contact, positive on the
 // follow-through. The pose is built in the figure's own frame (it faces +z, its left is +x; see stand() in kit.js) with the
 // ball at a fixed point in it, so the figure is placed by where the ball lies and which way the stroke is aimed.
-import { stand, aimMallet, V3, clamp } from '../common/kit.js';
+import { stand, reach, aimMallet, heading, V3, clamp } from '../common/kit.js';
 import { R } from './course.js';
 
 const D2R = Math.PI / 180;
@@ -82,21 +82,29 @@ export const stanceFor = look => (look === 'brad' ? 'centre' : 'putt');
 /**
  * Pose the striker and the mallet for a stroke aimed at `aim` degrees (kit.js heading()) from the ball at (x, z).
  * h(x, z) is the turf height. amp is the stroke's power (0..1). Returns the points the pose was built to, in world space.
+ *
+ * A junior takes the same stance drawn to their size (stand() in kit.js) and swings a mallet to match: the one mallet is
+ * scaled here on every call, and back to full size for everyone else. The ball does not shrink with them, so their stance
+ * sits back from it, and their mallet and hands ride up, by what the ball's radius kept (`keep`, nothing for a grown-up): the
+ * face of the small head still meets the back of the ball, level with its middle.
  */
 export function poseStriker(fig, mallet, { x, z, aim, th, amp = 1, h = () => 0, kind = stanceFor(fig.look) }) {
   const S = STANCES[kind] || putt, yaw = aim + S.yaw, c = Math.cos(yaw * D2R), s = Math.sin(yaw * D2R);
-  const ox = x - (S.ball[0] * c + S.ball[2] * s), oz = z - (-S.ball[0] * s + S.ball[2] * c), g = h(ox, oz);
-  const k = S.at(th, clamp(amp, 0.3, 1), fig.size || 1);
-  const W = stand(fig, { x: ox, z: oz, ground: g, yaw, pelvis: k.pelvis, joints: k.joints, feet: k.feet, hands: k.hands });
+  const jr = reach(fig), keep = R * (1 - jr), u = heading(aim);
+  const ox = x - (S.ball[0] * c + S.ball[2] * s) * jr - u.x * keep, oz = z - (-S.ball[0] * s + S.ball[2] * c) * jr - u.z * keep, g = h(ox, oz);
+  const k = S.at(th, clamp(amp, 0.3, 1), fig.junior ? 1 : fig.size || 1);   // a junior's whole stance is scaled by stand(), hips and all
   // the putt's mallet and hands follow the turf under the ball, which can sit a little above or below the striker's feet
-  const lift = k.grips ? h(x, z) - g : 0, Wb = p => W([p[0], p[1] + lift, p[2]]);
+  const lift = ((k.grips ? h(x, z) - g : 0) + keep) / jr, up = p => [p[0], p[1] + lift, p[2]];
+  const W = stand(fig, { x: ox, z: oz, ground: g, yaw, pelvis: k.pelvis, joints: k.joints, feet: k.feet, hands: k.hands && { L: up(k.hands.L), R: up(k.hands.R) } });
+  const Wb = p => W(up(p));
   const across = W(S.side).sub(W([0, 0, 0]));
   const tip = Wb(k.tip), shaft = Wb(k.shaft);
+  mallet.scale.setScalar(jr);
   aimMallet(mallet, tip, shaft, across);
-  const grips = k.grips ? { L: Wb(k.grips.L), R: Wb(k.grips.R) } : { L: W(k.hands.L), R: W(k.hands.R) };
+  const grips = k.grips ? { L: Wb(k.grips.L), R: Wb(k.grips.R) } : { L: Wb(k.hands.L), R: Wb(k.hands.R) };
   if (k.grips) {
     // arms from the turned shoulders to the hands on the shaft, the elbows bent back toward the hips; eyes on the ball
-    const fwd = W([0, 0, 1]).sub(W([0, 0, 0])), left = W([1, 0, 0]).sub(W([0, 0, 0]));
+    const fwd = W([0, 0, 1]).sub(W([0, 0, 0])).divideScalar(jr), left = W([1, 0, 0]).sub(W([0, 0, 0])).divideScalar(jr);
     for (const side of ['L', 'R']) fig.ik('arm', side, grips[side], left.clone().multiplyScalar(side === 'L' ? 0.35 : -0.35).addScaledVector(fwd, -0.8).add(V3(0, -0.2, 0)));
     fig.lookAt(V3(x, h(x, z) + R, z), 0.45);
     fig.root.updateMatrixWorld(true);
