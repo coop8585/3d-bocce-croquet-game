@@ -11,13 +11,14 @@
 //   shot was a send. It still comes back a mallet head inside (shots.js bringIn).
 //   A ball that has not yet run wicket 1 may hit another ball but earns nothing for it (USCA 5.3).
 //   Coop's house rules come before USCA wherever they meet: everything below about a hit, the four choices and the
-//   foot on the ball is his, and so is each ball earning that once a turn (no USCA deadness carried between turns).
+//   foot on the ball is his, and so is one hit a turn (no USCA deadness carried between turns).
 //   Hitting another ball: one thing, the striker's pick (OPTIONS):
 //     foot    send it away with a foot on your own ball, which stays put. That is the shot.
 //     roll    send it with no foot: both balls roll. That is the shot.
 //     mallet  place your ball a mallet head from it and take one shot.
 //     lie     leave your ball where it stopped and take one shot.
-//   Each other ball earns that once in a turn; a wicket does not reset it.
+//   One hit a turn earns that, whichever ball it is (December 2026): once the striker has had its hit, hitting any ball
+//   again that turn, the same one or another, earns nothing, and a wicket does not reset it. Wickets still earn shots.
 // Bonus shots replace what was left, they do not pile up.
 // A ball knocked through its next wicket or into its next stake by anyone gets the credit; its owner gets no shot for it.
 //
@@ -109,12 +110,13 @@ export function standings(s) {
  * ball through a wicket's line counts as clear through it, and no ball is off the lawn.
  * Returns what happened, for the HUD: wickets and stake are the striker's own; hit is the ball the striker hit (or null);
  * others are balls knocked on to their next target; ranked reached the far stake and out went out, in the order it happened;
- * begun stopped in the jaws of their wicket; early is a ball hit before the striker had run wicket 1 (it earns nothing);
+ * begun stopped in the jaws of their wicket; early is a ball hit before the striker had run wicket 1, and spent one hit
+ * after the turn's hit was used (neither earns anything);
  * off went off the lawn, and offEnds says that ended the turn.
  */
 export function resolveStroke(s, events, lie = null) {
   if (s.phase !== 'stroke') throw new Error('not waiting for a shot');
-  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0, begun: [], early: null, off: [], offEnds: false };
+  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0, begun: [], early: null, spent: null, off: [], offEnds: false };
   // In a send the two balls start in contact, so touching that ball again is not a new hit.
   const sent = s.send ? s.send.ball : null, sending = !!s.send, at = lie ? lie.at : null;
   s.strokesPlayed += 1; s.turnStrokes = (s.turnStrokes ?? 0) + 1; s.send = null;
@@ -141,8 +143,9 @@ export function resolveStroke(s, events, lie = null) {
     } else if (e.type === 'hit') {
       if (s.players[me].finished) continue;   // the striker's ball is out and gone: it cannot hit anything
       const other = e.a === me ? e.b : e.b === me ? e.a : null;
-      if (other === null || other === sent || out.hit !== null || s.hit.includes(other) || !s.players[other] || s.players[other].finished) continue;
+      if (other === null || other === sent || out.hit !== null || !s.players[other] || s.players[other].finished) continue;
       if (s.players[me].next === 0) { if (out.early === null) out.early = other; continue; }   // not in the game yet: no choice, no shot (USCA 5.3)
+      if (s.hit.length > 0) { if (out.spent === null) out.spent = other; continue; }   // the turn's one hit is used: nothing more
       out.hit = other; s.hit.push(other);
     }
   }

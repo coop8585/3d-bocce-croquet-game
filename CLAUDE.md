@@ -55,7 +55,7 @@
     - `Send, no foot`: both balls roll. That is the shot.
     - `Mallet head away`: set the ball a mallet head from the one it hit, on any side, then one shot.
     - `Play it here`: one shot from where the ball stopped.
-  - Each other ball earns that once in a turn. Running a wicket does not give another go at a ball already hit.
+  - One hit a turn, for every player and every bot: only the first hit in a turn earns the choice. After it, hitting any ball (the same one or another, in any shot including a no-foot send) earns nothing, and running a wicket does not give another hit. Wickets still earn their shot. Ruled 2026-12-14; `CROQUET_VERSION` 5.
   - Teams: everyone plays alone as far as the far stake. The order the balls hit it sets the partners: first with last, second with second to last. A ball that hits the home stake after all 14 wickets is out, whoever knocked it there. The first pair with both balls out wins. A player may hold off a stake on purpose.
   - In Coop's backyard a ball that leaves the lawn comes back a mallet head inside the boundary.
   - On screen it is always "shot", "far stake" and "home stake".
