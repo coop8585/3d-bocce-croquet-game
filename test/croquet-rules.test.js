@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, resolveStroke, chooseAfterHit, target, targetName, wicketsRun, partnerOf, teams, OPTIONS, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
+import { newMatch, resolveStroke, chooseAfterHit, CLEAR, pastWicket, target, targetName, wicketsRun, partnerOf, teams, OPTIONS, endTurn, SIDES, sideOf, sideName, standings, dogMess, forfeitTurn, DOG_TURNS } from '../sims/croquet/rules.js';
 import { SEQ, WICKETS, COLORS } from '../sims/croquet/course.js';
 
 const gate = (ball, g, dir) => ({ type: 'gate', ball, gate: g, dir });
 const hit = (a, b) => ({ type: 'hit', a, b });
 const post = (ball, p) => ({ type: 'post', ball, post: p });
+/** A match with every ball through wicket 1 (in the game, USCA 5.1), so a hit earns the four options. */
+const live = o => { const s = newMatch(o); for (const q of s.players) q.next = 1; return s; };
+/** Where balls came to rest: { id: [x, z] }, and which are off the lawn. */
+const lie = (at, off = []) => ({ at: Object.fromEntries(Object.entries(at).map(([id, [x, z]]) => [id, { x, z }])), off });
+const W = id => WICKETS.find(w => w.id === id);
 /** Send these balls to the far stake in this order (whoever's turn it is), then hand the turn back to ball 0 with one shot. */
 const ranked = (s, ids) => { for (const id of ids) { s.players[id].next = 7; resolveStroke(s, [post(id, 'turn')]); s.turn = 0; s.strokes = 1; s.phase = 'stroke'; } };
 
@@ -32,13 +37,64 @@ test('rotation follows the colours and a turn is one shot', () => {
 test('the options after a hit are foot, roll, mallet and lie', () => {
   assert.deepEqual(OPTIONS, ['foot', 'roll', 'mallet', 'lie']);
 });
-test('running the next wicket the right way earns one shot; two wickets earn two', () => {
+test('running the next wicket the right way earns one shot; two wickets still earn one (USCA 6.1c)', () => {
   const s = newMatch({ count: 2 });
   let r = resolveStroke(s, [gate(0, 'w1', 1)]);
   assert.equal(r.wickets, 1); assert.equal(s.turn, 0); assert.equal(s.strokes, 1); assert.equal(targetName(s), 'Wicket 2');
   const t = newMatch({ count: 2 });
   r = resolveStroke(t, [gate(0, 'w1', 1), gate(0, 'w2', 1)]);
-  assert.equal(r.wickets, 2); assert.equal(t.strokes, 2); assert.equal(t.players[0].next, 2);
+  assert.equal(r.wickets, 2); assert.equal(r.earned, 1); assert.equal(t.strokes, 1); assert.equal(t.players[0].next, 2);
+  const u = newMatch({ count: 2 }); u.players[0].next = 6;   // wicket 7 and the far stake in one shot: one shot too
+  r = resolveStroke(u, [gate(0, 'w7', 1), post(0, 'turn')]);
+  assert.equal(r.wickets, 1); assert.equal(r.stake, 'turn'); assert.equal(u.strokes, 1);
+});
+test('USCA 4.1: a wicket counts once the ball rests clear through; stopped in the jaws it finishes on a later shot', () => {
+  const w1 = W('w1');
+  assert.ok(CLEAR > 0.03 && CLEAR < 0.046); assert.ok(Math.abs(pastWicket({ type: 'wicket', gate: 'w1', dir: 1 }, { x: 0, z: w1.z + 0.1 }) - 0.1) < 1e-9);
+  const s = newMatch({ count: 2 });
+  let r = resolveStroke(s, [gate(0, 'w1', 1)], lie({ 0: [0, w1.z + CLEAR / 2] }));   // the centre is through, the back of the ball is not
+  assert.equal(r.wickets, 0); assert.deepEqual(r.begun, [0]); assert.equal(s.players[0].begun, true); assert.equal(s.players[0].next, 0);
+  assert.equal(r.turnOver, true);
+  resolveStroke(s, [], lie({ 0: [0, w1.z + CLEAR / 2], 1: [1, 1] }));   // Red's shot: Blue is still in the jaws
+  assert.equal(s.players[0].begun, true);
+  r = resolveStroke(s, [], lie({ 0: [0, w1.z + 0.3] }));                // Blue tapped on through: no line crossed, but now clear
+  assert.equal(r.wickets, 1); assert.equal(s.players[0].next, 1); assert.equal(s.players[0].begun, false); assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
+  const t = newMatch({ count: 2 });
+  resolveStroke(t, [gate(0, 'w1', 1)], lie({ 0: [0, w1.z + 0.01] }));
+  resolveStroke(t, [], lie({ 1: [1, 1] }));
+  resolveStroke(t, [], lie({ 0: [0, w1.z - 0.2] }));                      // played back out the front: it starts again
+  assert.equal(t.players[0].begun, false); assert.equal(t.players[0].next, 0);
+  const u = newMatch({ count: 3 });                                        // Blue knocks Black into the jaws, Red knocks it clear: Black's point, nobody's shot
+  resolveStroke(u, [gate(2, 'w1', 1)], lie({ 2: [0, w1.z + 0.02] }));
+  assert.equal(u.players[2].begun, true); assert.equal(u.turn, 1);
+  r = resolveStroke(u, [], lie({ 2: [0, w1.z + 0.5] }));
+  assert.equal(u.players[2].next, 1); assert.deepEqual(r.others, [2]); assert.equal(r.turnOver, true);
+  const v = newMatch({ count: 2 });                                        // the striker's own ball finishing its wicket earns the shot
+  resolveStroke(v, [gate(0, 'w1', 1)], lie({ 0: [0, w1.z + 0.02] })); resolveStroke(v, [], lie({ 1: [1, 1] }));
+  r = resolveStroke(v, [], lie({ 0: [0, w1.z + 0.4] }));
+  assert.equal(r.wickets, 1); assert.equal(v.turn, 0); assert.equal(v.strokes, 1);
+});
+test('USCA 8.1: a ball off the lawn ends the turn, even with a wicket; not after a hit, and not on a send', () => {
+  const s = newMatch({ count: 2 });
+  let r = resolveStroke(s, [gate(0, 'w1', 1)], lie({ 0: [0, 3] }, [0]));
+  assert.equal(r.wickets, 1); assert.equal(s.players[0].next, 1); assert.equal(r.offEnds, true); assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
+  const t = live({ count: 2 });
+  r = resolveStroke(t, [hit(0, 1)], lie({ 0: [0, 3], 1: [5, 3] }, [1]));   // the hit came first: the four options stand
+  assert.equal(r.offEnds, false); assert.equal(t.phase, 'choose');
+  chooseAfterHit(t, 'roll');
+  r = resolveStroke(t, [gate(0, 'w2', 1)], lie({ 0: [0, 4] }, [1]));        // a send that puts a ball out: Coop's rules, the striker's wicket still earns
+  assert.equal(r.offEnds, false); assert.equal(t.strokes, 1); assert.equal(t.turn, 0);
+  const u = newMatch({ count: 2 });
+  r = resolveStroke(u, [], lie({ 0: [0, 3] }, []));                          // nothing off: a plain miss
+  assert.deepEqual(r.off, []); assert.equal(r.offEnds, false);
+});
+test('USCA 5.3: before wicket 1 a hit earns nothing; through wicket 1 first in the same shot, the hit counts', () => {
+  const s = newMatch({ count: 2 });
+  let r = resolveStroke(s, [hit(0, 1)]);
+  assert.equal(r.hit, null); assert.equal(r.early, 1); assert.equal(r.turnOver, true); assert.deepEqual(s.hit, []);
+  const t = newMatch({ count: 2 });
+  r = resolveStroke(t, [gate(0, 'w1', 1), hit(0, 1)]);
+  assert.equal(r.hit, 1); assert.equal(t.phase, 'choose');
 });
 test('the wrong wicket or the wrong direction earns nothing', () => {
   const s = newMatch({ count: 2 });
@@ -66,7 +122,7 @@ test('the far stake earns a shot', () => {
 });
 
 test('a hit gives one thing: the four options, then one shot', () => {
-  const s = newMatch({ count: 2 });
+  const s = live({ count: 2 });
   const r = resolveStroke(s, [hit(0, 1)]);
   assert.equal(r.hit, 1); assert.equal(s.phase, 'choose'); assert.deepEqual(s.pending, { ball: 1 });
   assert.equal(chooseAfterHit(s, 'lie'), 1);
@@ -74,32 +130,32 @@ test('a hit gives one thing: the four options, then one shot', () => {
   assert.equal(resolveStroke(s, []).turnOver, true); assert.equal(s.turn, 1);
 });
 test('choosing needs a hit to choose after, and one of the four options', () => {
-  const s = newMatch({ count: 2 });
+  const s = live({ count: 2 });
   assert.throws(() => chooseAfterHit(s, 'lie'));
   resolveStroke(s, [hit(0, 1)]);
   assert.throws(() => chooseAfterHit(s, 'croquet'));
   assert.throws(() => resolveStroke(s, []));   // a shot cannot be scored while the choice is waiting
 });
 test('a foot-on send is the shot: the turn ends, and the sent ball keeps what it scores', () => {
-  const s = newMatch({ count: 2 });
+  const s = live({ count: 2 });
   resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'foot');
   assert.deepEqual(s.send, { kind: 'foot', ball: 1 });
-  const r = resolveStroke(s, [gate(1, 'w1', 1)]);
-  assert.deepEqual(r.others, [1]); assert.equal(s.players[1].next, 1); assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
+  const r = resolveStroke(s, [gate(1, 'w2', 1)]);
+  assert.deepEqual(r.others, [1]); assert.equal(s.players[1].next, 2); assert.equal(r.turnOver, true); assert.equal(s.turn, 1);
   assert.equal(s.send, null);
 });
 test('a no-foot send: touching the sent ball is not a new hit, the striker\'s own wicket still earns a shot', () => {
-  const s = newMatch({ count: 2 });
+  const s = live({ count: 2 });
   resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'roll');
-  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w1', 1)]);
+  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w2', 1)]);
   assert.equal(r.hit, null); assert.equal(r.wickets, 1); assert.equal(s.strokes, 1); assert.equal(s.turn, 0);
 });
 test('each ball once per turn: a second ball counts, the same ball does not, and a wicket does not reset it', () => {
-  const s = newMatch({ count: 3 });
+  const s = live({ count: 3 });
   resolveStroke(s, [hit(0, 1)]); chooseAfterHit(s, 'lie');
   assert.equal(resolveStroke(s, [hit(0, 2)]).hit, 2); assert.deepEqual(s.hit, [1, 2]);
   chooseAfterHit(s, 'lie');
-  resolveStroke(s, [gate(0, 'w1', 1)]); assert.deepEqual(s.hit, [1, 2]);
+  resolveStroke(s, [gate(0, 'w2', 1)]); assert.deepEqual(s.hit, [1, 2]);
   const r = resolveStroke(s, [hit(0, 1)]);
   assert.equal(r.hit, null); assert.equal(r.turnOver, true); assert.deepEqual(s.hit, []);   // cleared with the turn
 });
@@ -110,9 +166,9 @@ test('wickets then a hit in one shot: the wickets count and the buttons replace 
   chooseAfterHit(s, 'mallet'); assert.equal(s.strokes, 1);
 });
 test('a hit then a wicket in one shot: the wicket does not count', () => {
-  const s = newMatch({ count: 2 });
-  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w1', 1)]);
-  assert.equal(r.wickets, 0); assert.equal(s.players[0].next, 0); assert.equal(r.hit, 1);
+  const s = live({ count: 2 });
+  const r = resolveStroke(s, [hit(0, 1), gate(0, 'w2', 1)]);
+  assert.equal(r.wickets, 0); assert.equal(s.players[0].next, 1); assert.equal(r.hit, 1);
 });
 test('a ball hit and put out in the same shot leaves one plain shot and no buttons', () => {
   const s = newMatch({ count: 4, mode: 'teams' }); ranked(s, [1, 0, 2, 3]);
@@ -210,7 +266,7 @@ test('standings in teams: every ball alone until all the partners are set, then 
   assert.deepEqual(st[2], { side: 0, ids: [0, 5], name: 'Blue & Orange', wickets: 7, home: 0 });
 });
 test('doubles: a hit on a partner gives the four options, like any ball', () => {
-  const s = newMatch({ count: 4 });
+  const s = live({ count: 4 });
   const r = resolveStroke(s, [hit(0, 2)]);
   assert.equal(r.hit, 2); assert.equal(s.phase, 'choose'); assert.equal(s.strokes, 1);
 });
@@ -321,7 +377,7 @@ test('Brad: never on the beach club, never for another look, and not once a shot
 test('Brad: the choice after a hit, and the shot that follows it, are still the same turn', () => {
   const s = newMatch({ names: ['Ann', 'Brad'] });
   while (s.players[1].turnsBegun < 3 || s.turn !== 1) playTurn(s);
-  resolveStroke(s, [hit(1, 0)]); assert.equal(dogMess(s, LOOKS2, 'yard'), false);   // choosing
+  s.players[1].next = 1; resolveStroke(s, [hit(1, 0)]); assert.equal(dogMess(s, LOOKS2, 'yard'), false);   // choosing
   chooseAfterHit(s, 'lie'); assert.equal(s.phase, 'stroke'); assert.equal(dogMess(s, LOOKS2, 'yard'), false);
   assert.throws(() => forfeitTurn(s));
 });

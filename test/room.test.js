@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handle } from '../netlify/functions/room.mjs';
+import { CROQUET_VERSION } from '../sims/common/version.js';
 
 function memStore() {
   const m = new Map();
@@ -31,7 +32,7 @@ async function call(store, req, now) {
   return { status: res.status, body: await res.json() };
 }
 
-const V = 3;   // the croquet rules version a phone sends (CROQUET_VERSION)
+const V = CROQUET_VERSION;   // the croquet rules version a phone sends
 async function started(store, game = 'bocce', seats = 2, now = Date.now()) {
   const v = game === 'croquet' ? V : undefined;
   const c = await call(store, post({ op: 'create', game, seats, v, name: 'Ann' }), now);
@@ -356,6 +357,16 @@ test('the shot kind is checked', async () => {
   }
   const { events } = await roomOf(s, code);
   assert.deepEqual(events.map(e => [e.k, e.o]), [['foot', 1], ['roll', 7]]);
+});
+test('side spin: -1 to 1 on a plain shot, never on a send', async () => {
+  const s = memStore(), { code, host } = await teamsStarted(s);
+  assert.equal((await ev(s, code, host, 0, stroke(0, { s: -0.4 }))).status, 200);
+  assert.equal((await ev(s, code, host, 1, stroke(0, { s: 1 }))).status, 200);
+  for (const bad of [{ s: 1.01 }, { s: -2 }, { s: '0.5' }, { s: null }, { k: 'foot', o: 1, s: 0.5 }, { k: 'roll', o: 2, s: -0.1 }]) {
+    const r = await ev(s, code, host, 2, stroke(0, bad));
+    assert.equal(r.status, 400, JSON.stringify(bad)); assert.equal(r.body.error, 'bad-event');
+  }
+  assert.deepEqual((await roomOf(s, code)).events.map(e => e.s), [-0.4, 1]);
 });
 test('a stroke with eight balls on the lawn fits the event limit', async () => {
   const s = memStore(), c = await teams(s, 8); await call(s, post({ op: 'start', code: c.body.code, token: c.body.token }));

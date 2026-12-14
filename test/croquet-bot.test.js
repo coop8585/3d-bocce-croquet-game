@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeWorld, LAWN, R, WICKETS } from '../sims/croquet/course.js';
 import { newMatch, partnerOf } from '../sims/croquet/rules.js';
 import { enter, playMove } from '../sims/croquet/shots.js';
-import { seeded, botMove, AIM_ERR, POWER_ERR } from '../sims/croquet/bot.js';
+import { seeded, botMove, swingError, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS } from '../sims/croquet/bot.js';
 
 // a whole game with a bot on every ball
 function run({ count, mode, court, seed, cap }) {
@@ -18,7 +18,41 @@ test('seeded gives the same numbers for the same seed, each in [0, 1)', () => {
   const a = seeded(5), b = seeded(5), c = seeded(6), xs = Array.from({ length: 200 }, () => a());
   assert.deepEqual(xs, Array.from({ length: 200 }, () => b()));
   assert.ok(xs.every(x => x >= 0 && x < 1)); assert.notEqual(xs[0], c());
-  assert.equal(AIM_ERR, 1.2); assert.equal(POWER_ERR, 0.06);
+});
+test('the swing error: bell-shaped, mostly small, the odd mishit, and none at all from a draw of one half', () => {
+  assert.deepEqual(swingError(() => 0.5), { a: 0, p: 0, s: 0 });
+  const rng = seeded(9), xs = Array.from({ length: 4000 }, () => swingError(rng));
+  const inside = f => xs.filter(f).length / xs.length;
+  assert.ok(xs.every(e => Math.abs(e.a) <= AIM_ERR * MISHIT && Math.abs(e.p) <= POWER_ERR * MISHIT && Math.abs(e.s) <= SPIN_ERR * MISHIT));
+  assert.ok(inside(e => Math.abs(e.a) <= AIM_ERR / 2) > 0.6, 'most swings within half the spread');
+  const far = inside(e => Math.abs(e.a) > AIM_ERR);   // only a mishit reaches past the spread
+  assert.ok(far > 0.01 && far < MISHIT_ODDS, `past the spread ${far}`);
+});
+// The accuracy the bots lost on purpose (2026-12-13): the wickets, stakes and hits a bot sets out to make with a perfect
+// swing, made with its real swing, against the same shots with the old flat +/-1.2 deg, +/-0.06 swing and the same draws.
+test('bots are about 10 percent less accurate than the old swing, on both courts together', () => {
+  const copy = (w, court) => { const c = makeWorld(court); for (const b of w.balls) c.add(b.id, b.x, b.z, b.r, b.m); return c; };
+  const OLD = rng => ({ a: (rng() * 2 - 1) * 1.2, p: (rng() * 2 - 1) * 0.06, s: 0 });
+  const made = { old: 0, now: 0 }; let tries = 0;
+  for (const court of ['yard', 'turf']) {
+    const s = newMatch({ count: 6, mode: 'teams' }), w = makeWorld(court), rng = seeded(101);
+    for (let n = 0; n < 70 && s.phase !== 'over'; n++) {
+      const c = structuredClone(s), cw = copy(w, court), m0 = botMove(c, cw, court, () => 0.5);
+      if (!m0.k) {
+        const P = playMove(structuredClone(c), copy(cw, court), m0).result, kind = P.hit !== null ? 'hit' : P.wickets ? 'wicket' : P.stake ? 'stake' : null;
+        if (kind) for (let k = 1; k <= 8; k++) for (const [key, model] of /** @type {const} */ ([['old', OLD], ['now', swingError]])) {
+          const e = model(seeded(k * 7919 + n)), m = { ...m0, a: m0.a + e.a, p: Math.min(1, Math.max(0.04, m0.p + e.p)), ...(e.s ? { s: Math.max(-1, Math.min(1, e.s)) } : {}) };
+          const E = playMove(structuredClone(c), copy(cw, court), m).result;
+          made[key] += (kind === 'hit' ? E.hit === P.hit : kind === 'wicket' ? E.wickets >= P.wickets : E.stake === P.stake) ? 1 : 0;
+          if (key === 'old') tries += 1;
+        }
+      }
+      playMove(s, w, botMove(s, w, court, rng));
+    }
+  }
+  const ratio = made.now / made.old;
+  assert.ok(tries > 400, `${tries} tries`);
+  assert.ok(ratio > 0.85 && ratio < 0.95, `accuracy now ${(made.now / tries).toFixed(3)} against ${(made.old / tries).toFixed(3)}: ratio ${ratio.toFixed(3)}`);
 });
 for (const court of ['yard', 'turf']) {
   test(`a bot alone runs the whole course on ${court}`, () => {
@@ -43,7 +77,8 @@ test('every bot move can be played: power in (0, 1], a finite aim, and a ball in
     // a send may put the striker's ball a ball's width past the line, behind a ball that lies right on it
     const slack = m.k ? 2 * R + 0.001 : 0;
     assert.ok(Math.abs(m.from.x) <= LAWN.half + slack && m.from.z >= -slack && m.from.z <= LAWN.len + slack, `from ${m.from.x}, ${m.from.z}`);
-    if (m.k) { assert.equal(m.k, 'foot'); assert.ok(Number.isInteger(m.o) && m.o !== m.by); } else assert.equal(m.o, undefined);
+    if (m.k) { assert.ok(m.k === 'foot' || m.k === 'roll'); assert.ok(Number.isInteger(m.o) && m.o !== m.by); assert.equal(m.s, undefined, 'a send never carries spin'); }
+    else { assert.equal(m.o, undefined); if (m.s !== undefined) assert.ok(Math.abs(m.s) <= 1 && m.s !== 0); }
   }
 });
 

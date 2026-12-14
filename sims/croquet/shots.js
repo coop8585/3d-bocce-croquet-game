@@ -6,9 +6,10 @@ import { resolveStroke } from './rules.js';
 
 /** @typedef {import('../common/world.js').World} World */
 /** @typedef {import('../common/world.js').Ball} Ball */
-/** @typedef {{by:number, a:number, p:number, from:{x:number,z:number}, k?:'foot'|'roll', o?:number}} Move
+/** @typedef {{by:number, a:number, p:number, from:{x:number,z:number}, k?:'foot'|'roll', o?:number, s?:number}} Move
  * by: the striker's ball. a: aim in degrees. p: pull 0..1. from: where the striker's ball lies. k: a send, foot on or
- * no foot. o: the ball being sent. */
+ * no foot. o: the ball being sent. s: side spin from a pullback off the line, -1..1 (positive curls left); a plain shot
+ * only: a send is played exactly as Coop's house rules have it, with no spin on either ball. */
 
 // A send: the launch speeds as shares of a normal shot's speed at the same pull.
 // Foot on: the striker's ball is pinned, so nearly all of the swing goes into the other ball.
@@ -20,6 +21,19 @@ const TOUCH = 0.0005;    // the gap between two balls placed touching, m
 const RUN_OFF = 2.5;     // a ball this far past the boundary is stopped where it is, m
 const STEP = 5;          // placing steps round a ball in turns of this many degrees
 const D2R = Math.PI / 180;
+
+// Side spin from the power pull: a pull straight down the screen (down the line of aim) is straight; a pull that leans
+// off it puts spin on the ball, like a mallet swung across the line. Slingshot sense: pulled back to the right, the ball
+// curls left. Within SPIN_DEAD degrees of straight there is none, so an ordinary wobble of the finger costs nothing; at
+// SPIN_FULL degrees and beyond it is full. A pull shorter than SPIN_MIN_PX has no direction worth reading yet.
+export const SPIN_DEAD = 6, SPIN_FULL = 30, SPIN_MIN_PX = 12;
+/** The spin (-1..1, positive curls left) for a pull of px across and py down the screen, in pixels. */
+export function spinFor(px, py) {
+  if (!(py >= SPIN_MIN_PX) || !Number.isFinite(px)) return 0;
+  const off = Math.atan2(px, py) / D2R, m = Math.abs(off);
+  if (m <= SPIN_DEAD) return 0;
+  return Math.round(Math.sign(off) * Math.min(1, (m - SPIN_DEAD) / (SPIN_FULL - SPIN_DEAD)) * 100) / 100;
+}
 
 /** Unit vector on the lawn for a heading in degrees: 0 looks up the lawn (+z), positive turns toward +x. */
 export const dir = deg => ({ x: Math.sin(deg * D2R), z: Math.cos(deg * D2R) });
@@ -84,7 +98,7 @@ export function launch(world, move) {
   world.events = [];
   const b = world.get(move.by), u = dir(move.a), v = speedFor(move.p);
   b.x = move.from.x; b.z = move.from.z;
-  if (!move.k) { world.strike(b, u.x * v, u.z * v); return; }
+  if (!move.k) { world.strike(b, u.x * v, u.z * v, move.s || 0); return; }
   const o = world.get(move.o), vo = sendSpeed(move.p, move.k);
   world.strike(o, u.x * vo, u.z * vo);
   if (move.k === 'roll') { const vs = ROLL_SHARE.striker * v; world.strike(b, u.x * vs, u.z * vs); }
@@ -126,16 +140,30 @@ export function removeOut(s, world) {
   return out;
 }
 
+/** Where every ball came to rest, and which are off the lawn: what the rules need besides the events (USCA 4.1, 8.1). @param {World} world */
+export function lieOf(world) {
+  const at = {}; for (const b of world.balls) at[b.id] = { x: b.x, z: b.z };
+  return { at, off: world.balls.filter(b => outOfBounds(b)).map(b => b.id) };
+}
 /**
- * Play a move from the swing to the score: launch it, roll everything to rest (30 s at most), score it through the rules,
- * take off any ball that went out, and bring in any ball that left the lawn.
+ * A shot has come to rest: score it through the rules, take off any ball that went out, and bring in any ball that left
+ * the lawn. The phone, the bot and a replay all finish a shot here, so they agree.
+ * @param {object} s the match @param {World} world
+ * @returns {{result: ReturnType<typeof resolveStroke>, removed: (number|string)[], moved: (number|string)[]}}
+ */
+export function finish(s, world) {
+  const result = resolveStroke(s, netGateRuns(world.events), lieOf(world));
+  const removed = removeOut(s, world);
+  return { result, removed, moved: bringIn(world) };
+}
+/**
+ * Play a move from the swing to the score: launch it, roll everything to rest (30 s at most), then finish it.
  * @param {object} s the match @param {World} world @param {Move} move
  * @returns {{result: ReturnType<typeof resolveStroke>, moved: (number|string)[]}} moved: the balls brought back onto the lawn
  */
 export function playMove(s, world, move) {
   launch(world, move);
   advance(world, Math.round(30 / world.dt)); world.halt();
-  const result = resolveStroke(s, netGateRuns(world.events));
-  removeOut(s, world);
-  return { result, moved: bringIn(world) };
+  const { result, moved } = finish(s, world);
+  return { result, moved };
 }

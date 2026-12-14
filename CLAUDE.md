@@ -44,7 +44,12 @@
   - Two games. **Teams** (the default): 4, 6 or 8 balls, and a bot plays every seat a person does not take. **Race**: 2 to 4 players, first to finish.
   - A Race of exactly four is 2 v 2 doubles (`doubles` in the match state): Blue & Black against Red & Yellow, fixed from the start. A ball that hits the home stake leaves the lawn, and the first side with both balls home wins. It plays by the same shot rules as every other croquet game. Teams is never doubles.
   - Aim and power are separate steps.
-  - A wicket or the far stake gives one more shot (two wickets in one shot give two).
+  - Side spin: a power pull that leans off the line curls the ball the other way, slingshot sense (pulled back to the right, it bends left). Nothing within 6° of straight, full at 30° (`spinFor` in `shots.js`); the arrow keys set it in the power step. A plain shot only: a send never curls. Curl per surface is `CURL` in `course.js`, worked in `World.turn` (`sims/common/world.js`): a full-spin full swing ends about 1 1/2 ft off line in Coop's grass and about 3 ft by the far end of the beach club. Spin 0 rolls bit-for-bit as before. `test/spin.test.js` holds it.
+  - A wicket or the far stake gives one more shot, never more than one (USCA 6.1c: two wickets, or a wicket and the far stake, in one shot still give one).
+  - A wicket counts once the ball stops clear through it (USCA 4.1, `CLEAR` in `rules.js`). A ball stopped in the jaws has `begun` it, and finishes it on the shot that leaves it clear (anyone's shot; the striker earns the bonus only for its own ball). Back out the front, it starts again.
+  - A ball off the lawn ends the turn, wicket and all (USCA 8.1), unless the striker's ball had already hit another ball in that shot or the shot was a send. It still comes back a mallet head inside.
+  - A ball that has not run wicket 1 may hit another but earns nothing for it (USCA 5.3).
+  - The USCA American Six-Wicket rules (2024) were audited against the game on 2026-12-13. Only the four rules above were adopted; the nine-wicket course, the modes and everything below about a hit are Coop's and come first.
   - Hitting another ball gives a choice of four:
     - `Send, foot on`: the other ball is sent, the striker's ball stays. That is the shot.
     - `Send, no foot`: both balls roll. That is the shot.
@@ -54,7 +59,7 @@
   - Teams: everyone plays alone as far as the far stake. The order the balls hit it sets the partners: first with last, second with second to last. A ball that hits the home stake after all 14 wickets is out, whoever knocked it there. The first pair with both balls out wins. A player may hold off a stake on purpose.
   - In Coop's backyard a ball that leaves the lawn comes back a mallet head inside the boundary.
   - On screen it is always "shot", "far stake" and "home stake".
-  - Bots: `sims/croquet/bot.js` picks the shot (`botMove`); `AIM_ERR` and `POWER_ERR` at the top of that file set how good they are.
+  - Bots: `sims/croquet/bot.js` picks the shot (`botMove`). `swingError` puts a bell-shaped error on the swing (aim, pull and a little spin) with an 8 percent mishit, from `AIM_ERR`, `POWER_ERR`, `SPIN_ERR`, `MISHIT_ODDS` and `MISHIT` at the top of the file. Tuned 2026-12-13 to 10 percent fewer of the wickets, stakes and hits a bot sets out to make than the old flat swing; `test/croquet-bot.test.js` holds it between 5 and 15. The bot plans as if its aim were the old 1.2° (`PLAN_AIM_ERR`), weighs a pivot ball while its turn goes on, avoids leaving its ball near an opponent's when it ends, sends an opponent foot on or splits with no foot, and sends a stranded partner on.
   - Both lawns are 55 ft by 27 ft 6 in (half tournament size plus 10 percent: `SCALE` in `sims/croquet/course.js`).
   - The beach club has a 6 in concrete curb instead of a boundary: balls bank off it (`CURB` in `course.js`), and the aim dots show the bank once the power is set, for a send too. No ball is ever set down in the concrete: for a send from a ball lying against the curb the aim steps round (`placeAgainst` in `shots.js`).
   - Coop's backyard: a player playing as Brad loses his 3rd and 13th turns to what Cooper's dogs left (`dogMess` in `rules.js`). Turns are counted per player as they begin, so the shots a wicket or a hit earns never move the count. A bot playing as Brad loses them too. Online it travels as a `forfeit` event.
@@ -62,8 +67,8 @@
 
 ## Online play
 - A room has a 5-character code and an invite link (`?join=CODE`) and lasts 24 hours. It lives in `netlify/functions/room.mjs` with storage in Netlify Blobs; the browser side is `lib/net.js`.
-- Each move travels as aim, power and loft plus a snapshot of the result. The other phones replay it, then take that snapshot as the truth. Keep the physics deterministic, and add any new move field to the checks in `room.mjs`.
-- A croquet stroke that sends another ball also carries `k` (`foot` or `roll`) and `o` (the ball sent). The room checks both.
+- Each move travels as aim, power and loft (croquet: side spin `s` on a plain shot) plus a snapshot of the result. The other phones replay it, then take that snapshot as the truth. Keep the physics deterministic, and add any new move field to the checks in `room.mjs`.
+- A croquet stroke that sends another ball also carries `k` (`foot` or `roll`) and `o` (the ball sent). The room checks both. A plain stroke may carry `s`, -1 to 1; the room refuses it on a send.
 - A croquet turn lost without a shot travels as `forfeit` with `after`, the lie it left. The room treats it as it treats a stroke: for a bot's ball only the driver may send it, with the bot's seat as `by`, and it is refused from a player who has left. A phone showing a lost turn of its own drops it, unsent, if the room played on meanwhile.
 - Croquet rooms carry `mode` (`teams` or `race`), `v` (the rules version, `CROQUET_VERSION` in `sims/common/version.js`) and `bots` (the seats a bot plays). Raise the version whenever the croquet match state changes shape: a phone on another version is told to reload (`old-app`), and a room from an older version is not carried on (`old-room`).
 - One phone plays every bot, the driver: the lowest seat that still holds a person. A bot's stroke keeps the bot's seat as `by`; the room refuses one from any other phone (`not-driver`).
@@ -91,7 +96,7 @@
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).
-- Beach club croquet spectators: `SEATS` in `sims/croquet/scene-turf.js`, built by `sims/common/crowd.js` from `GUESTS` looks (never player looks). `Figure.simplify()` brings each one down to about 9 meshes with no shadow. They react to strokes and hold still in between, so an idle lawn costs no frames.
+- No spectators in either game: the beach club's crowd (`GUESTS`, `SEATS`, `crowd.js`, `Figure.simplify`) was removed on 2026-12-13. `react.js` stays for the players who laugh at Brad's mishap.
 - Build scenery with the shared kit in `lib/scenery.js`. Its merged meshes keep each new yard to about 22 meshes on top of the players, who are most of the cost.
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
@@ -105,3 +110,5 @@
 - Croquet: 2 v 2 doubles under the four-choice shot rules, on real phones.
 - Croquet: the round card and Brad's lost turn in a Teams game with bots, on real phones.
 - Croquet: a send from a ball lying against the beach club's curb, under a real finger.
+- Croquet: side spin from a real finger's pull (the curl's feel, and whether 6° is enough dead zone for a normal pull). A synthetic mouse drag in the preview pane did not strike; the arrow keys and `stroke(power, aim, curl)` did.
+- Croquet: the four USCA rules (clear-through wickets, one bonus shot, off the lawn ends the turn, nothing before wicket 1) in a real match.

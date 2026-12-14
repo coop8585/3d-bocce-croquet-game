@@ -3,4 +3,6 @@
 // and a phone will not carry on a match that was started on an older one.
 // 1: before versions (a room with no version). 2: Teams, bots and the four choices after a hit, never released on its own.
 // 3: those joined with doubles, the round count and the lost turn.
-export const CROQUET_VERSION = 3;
+// 4: side spin on a shot (s), USCA alignment (a wicket counts once clear through: begun; one bonus shot at most; a ball
+//    off the lawn ends the turn; nothing for a hit before wicket 1), and no spectators (no mood on a shot).
+export const CROQUET_VERSION = 4;

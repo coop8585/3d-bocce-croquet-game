@@ -1,7 +1,16 @@
 // The croquet bot: what a ball with no person on it does on its shot. Pure: no drawing and no DOM.
 //
 // It lists a few shots worth trying, plays each one on a copy of the match (the same physics as the real thing, with a
-// perfect swing), keeps the one that comes out best, and then swings it with a little error, as a person would.
+// perfect swing), keeps the one that comes out best, and then swings it with error, as a person would (swingError).
+//
+// What it weighs, in the spirit of six-wicket tactics played under Coop's house rules:
+//   its own wickets and stakes first; a hit (the four choices) next; where its ball stops for the next one;
+//   while the turn goes on, a ball it has not used yet lying near where it stops (a pivot or pioneer to keep a break going);
+//   when the turn ends, not leaving its ball close to an opponent's (who would send it away) and not losing a bonus shot by
+//   running a ball off the lawn (USCA 8.1); half a wicket for a ball stopped in the jaws (it finishes next shot, USCA 4.1).
+// It knows which balls are spent this turn (each earns the choice once: Coop's deadness) and that a hit is worth nothing
+// before its ball has run wicket 1 (USCA 5.3). After a hit it can lie, take a mallet head, send an opponent away with a
+// foot on (or with no foot, its own ball rolling on toward its wicket: a split), or send a stranded partner on its way.
 import { SEQ, WICKETS, STAKES, WICKET, R, makeWorld, reach } from './course.js';
 import { partnerOf, chooseAfterHit } from './rules.js';
 import { enter, placeAgainst, placeMalletHead, playMove } from './shots.js';
@@ -11,8 +20,17 @@ import { enter, placeAgainst, placeMalletHead, playMove } from './shots.js';
 /** @typedef {{x:number, z:number}} Spot */
 /** @typedef {{a:number, p:number, from:Spot, score:number, option:string|null, k?:'foot'|'roll', o?:number}} Pick a shot with a perfect swing, how good it came out, and the choice after a hit it follows */
 
-// The error on a bot's swing: its aim in degrees and its pull as a share of a full pull, each anywhere within plus or minus this.
-export const AIM_ERR = 1.2, POWER_ERR = 0.06;
+// The error on a bot's swing (swingError). AIM_ERR: degrees, POWER_ERR: share of a full pull, SPIN_ERR: side spin. Each
+// is the spread of a bell-shaped error (the mean of three uniform draws, so most swings are close and few are far), and one
+// swing in MISHIT_ODDS is a mishit with MISHIT times the spread. Tuned 2026-12-13 so bots make 10 percent fewer of the
+// wickets, stakes and hits they set out to make than with the old flat +/-1.2 deg, +/-0.06 swing, on the same lawns and
+// the same random draws: 88.9 percent of them before, 80.3 after, -9.6 percent (494 shots from 600 lawn positions in
+// all-bot Teams games, 8 draws each). The long, quick turf magnifies an error more than the grass does (-12 percent
+// there, -7 in the yard). test/croquet-bot.test.js holds it between -5 and -15 percent.
+export const AIM_ERR = 2.9, POWER_ERR = 0.115, SPIN_ERR = 0.15, MISHIT_ODDS = 0.08, MISHIT = 2.5;
+// What the bot believes its aim is good for when it decides whether to shoot at a wicket (the old swing, so it still takes
+// on the wickets it used to and misses a few more of them).
+const PLAN_AIM_ERR = 1.2;
 
 const APPROACH = 0.9;            // a ball lines up for a wicket this far in front of it, m
 const PAST = [0.5, 1.0, 1.6];    // a shot at a wicket or stake is hit to stop this far beyond it, m
@@ -67,13 +85,14 @@ function plainShots(s, world, court, from) {
   else if (g) {
     const ahead = g.dir * (g.at.z - from.z), d = dist(from, g.at), angle = Math.atan2(Math.abs(g.at.x - from.x), ahead) / D2R;
     const room = (GAP * Math.cos(angle * D2R) - 2 * R) / 2;   // the play each side of the ball as it goes through
-    if (ahead > R && angle <= MAX_ANGLE && room / (d * Math.tan(AIM_ERR * D2R)) >= MIN_CHANCE) for (const e of PAST) shots.push(at(g.at, e));
+    if (ahead > R && angle <= MAX_ANGLE && room / (d * Math.tan(PLAN_AIM_ERR * D2R)) >= MIN_CHANCE) for (const e of PAST) shots.push(at(g.at, e));
     else {   // no shot at the wicket from here: go and lie in front of it (or just to the side, if the wicket is in the way)
       const side = from.x < g.at.x ? -1 : 1;
       shots.push(at(g.spot, 0), at(g.spot, -0.12 * dist(from, g.spot)), at({ x: g.spot.x + side * 0.6, z: g.spot.z }, 0));
     }
   }
-  const near = world.balls.filter(o => o.id !== me && !s.hit.includes(o.id) && dist(from, o) <= HIT_RANGE)
+  // a ball it has not used this turn is worth hitting, once its own ball is in the game (through wicket 1)
+  const near = s.players[me].next === 0 ? [] : world.balls.filter(o => o.id !== me && !s.hit.includes(o.id) && dist(from, o) <= HIT_RANGE)
     .sort((p, q) => dist(from, p) - dist(from, q) || p.id - q.id).slice(0, HIT_MOST);
   for (const o of near) shots.push(at(o, HIT_PAST));
   if (!shots.length) shots.push({ a: 0, p: 0.3 });
@@ -87,6 +106,11 @@ function tryMove(s, world, court, move, option) {
   return { c, w, ...playMove(c, w, move) };
 }
 
+const PIVOT = 3, PIVOT_V = 10;       // a ball not yet used, within 3 m of where the ball stops while the turn goes on: up to +10
+const EXPOSED = 2.5, EXPOSED_V = 8;  // its ball left within 2.5 m of an opponent's when the turn ends: up to -8 each
+const HALF_WICKET = 45;              // stopped in the jaws of its wicket: half the worth of running it
+const LOST_BONUS = 60;               // ran a wicket or the far stake but put a ball off the lawn, which ends the turn
+
 /** How good a result is for the striker: its own wickets and stakes, a hit, where its ball stops, and who else got on. */
 function worth(t, me) {
   const { c, w, result, moved } = t, b = w.get(me), g = goal(c, me);
@@ -94,7 +118,20 @@ function worth(t, me) {
   if (c.winner && c.winner.includes(me)) v += 1000;
   if (b && g) v -= 3 * dist(b, g.spot);
   if (moved.includes(me)) v -= 30;
+  if (c.players[me] && c.players[me].begun) v += HALF_WICKET;
+  if (result.offEnds && (result.wickets || result.stake)) v -= LOST_BONUS;
   for (const id of result.others) v += partnerOf(c, id) === me ? 15 : -15;
+  if (!b || c.phase === 'over') return v;
+  const others = w.balls.filter(o => o.id !== me && c.players[o.id] && !c.players[o.id].finished);
+  if (!result.turnOver && c.turn === me) {   // the break goes on: a fresh ball close by is the next shot after this one
+    if (c.players[me].next > 0 && c.phase === 'stroke') {
+      const near = others.filter(o => !c.hit.includes(o.id)).reduce((m, o) => Math.min(m, dist(b, o)), Infinity);
+      if (near < PIVOT) v += PIVOT_V * (1 - near / PIVOT);
+    }
+  } else {                                      // the turn is over: do not leave the ball where an opponent can use it
+    const mate = partnerOf(c, me);
+    for (const o of others) if (o.id !== mate && c.players[o.id].inPlay) { const d = dist(b, o); if (d < EXPOSED) v -= EXPOSED_V * (1 - d / EXPOSED); }
+  }
   return v;
 }
 
@@ -108,16 +145,30 @@ function bestPlain(s, world, court, from, option) {
   return best;
 }
 
-/** The best way to send ball oid away: straight away from what it is going for, or to either side. kind: 'foot' or 'roll'. @returns {Pick} */
+/**
+ * The best way to send ball oid. An opponent goes away from what it is going for (straight back or to either side); a
+ * partner goes toward its own next target. kind: 'foot' (the striker's ball stays) or 'roll' (it rolls on too, so the
+ * striker's own progress counts: a split). @returns {Pick}
+ */
 function bestSend(s, world, court, oid, kind, option) {
-  const me = s.turn, o = world.get(oid), og = goal(s, oid), away = og ? headingTo(og.at, o) : 0;
+  const me = s.turn, o = world.get(oid), og = goal(s, oid), mine = goal(s, me), mate = partnerOf(s, me) === oid;
+  const toward = og ? headingTo(o, og.spot) : 0, away = og ? headingTo(og.at, o) : 0, b0 = world.get(me);
+  const lines = mate ? [toward, toward + 15, toward - 15] : kind === 'roll' && mine ? [headingTo(o, mine.spot), away, away + 45, away - 45] : [away, away + 90, away - 90];
   let best = null;
-  for (const turn of [0, 90, -90]) {
-    const scratch = copyOf(world, court), b = scratch.get(me), a = placeAgainst(scratch, b, scratch.get(oid), away + turn), from = spotOf(b);
-    const t = tryMove(s, world, court, { by: me, a, p: SEND_PULL, from, k: kind, o: oid }, option), after = t.w.get(oid);
-    let score = og && after ? 2 * (dist(after, og.at) - dist(o, og.at)) : 0;   // twice the metres it adds between that ball and its target
-    for (const id of t.result.others) score += partnerOf(t.c, id) === me ? 15 : -15;
-    if (!best || score > best.score) best = { a, p: SEND_PULL, from, score, option, k: kind, o: oid };
+  for (const line of lines) {
+    const scratch = copyOf(world, court), b = scratch.get(me), a = placeAgainst(scratch, b, scratch.get(oid), line), from = spotOf(b);
+    for (const p of mate ? [pullFor(Math.max(0.3, dist(o, og.spot)) / (kind === 'foot' ? 0.9 : 0.85), court), SEND_PULL] : [SEND_PULL]) {
+      const t = tryMove(s, world, court, { by: me, a, p, from, k: kind, o: oid }, option), after = t.w.get(oid);
+      // twice the metres it adds between an opponent and its target, or takes off a partner's
+      let score = og && after ? 2 * (mate ? dist(o, og.spot) - dist(after, og.spot) : dist(after, og.at) - dist(o, og.at)) : 0;
+      for (const id of t.result.others) score += partnerOf(t.c, id) === me ? 15 : -15;
+      if (kind === 'roll') {   // a split: the striker's ball rolls too, so its own progress counts as a plain shot's would
+        const mb = t.w.get(me);
+        score += 100 * (t.result.wickets + (t.result.stake ? 1 : 0)) + (mine && mb && b0 ? 3 * (dist(b0, mine.spot) - dist(mb, mine.spot)) : 0);
+        if (t.result.offEnds || t.moved.includes(me)) score -= 30;
+      }
+      if (!best || score > best.score) best = { a, p, from, score, option, k: kind, o: oid };
+    }
   }
   return best;
 }
@@ -132,12 +183,29 @@ function decide(s, world, court) {
   placeMalletHead(scratch, b, scratch.get(oid), g ? headingTo(o, g.spot) : 0);
   const lie = bestPlain(s, world, court, here, 'lie'), mallet = bestPlain(s, world, court, spotOf(b), 'mallet');
   let pick = mallet.score >= lie.score ? mallet : lie;
-  // send it away, foot on: never a partner, and only a ball that is well placed for its own wicket, or when there is no good shot to play instead
-  if (partnerOf(s, me) !== oid && og && (dist(o, og.spot) <= SEND_NEAR || pick.score < NO_GOOD)) {
+  const mate = partnerOf(s, me) === oid;
+  // an opponent well placed for its own wicket, or no good shot of our own: send it away, foot on, or split with no foot
+  if (!mate && og && (dist(o, og.spot) <= SEND_NEAR || pick.score < NO_GOOD)) {
+    for (const kind of /** @type {const} */ (['foot', 'roll'])) { const send = bestSend(s, world, court, oid, kind, kind); if (send.score > pick.score) pick = send; }
+  }
+  // a partner stranded far from its wicket, when there is no good shot of our own: send it on its way, foot on
+  if (mate && og && dist(o, og.spot) > 2 * SEND_NEAR && pick.score < NO_GOOD) {
     const send = bestSend(s, world, court, oid, 'foot', 'foot');
-    if (send.score > pick.score) pick = send;
+    if (send.score > -pick.score / 3) pick = send;
   }
   return pick;
+}
+
+/** One error on a swing, bell-shaped (the mean of three draws) with the odd mishit. @param {() => number} rng */
+function jitter(rng, spread, big) { const u = (rng() + rng() + rng()) / 1.5 - 1; return u * spread * big; }
+/**
+ * How far a bot's swing strays from the shot it meant: aim (degrees), pull (share of a full pull) and side spin. One
+ * mishit roll for the swing, then the three errors. Exported for the accuracy test.
+ * @param {() => number} rng @returns {{a:number, p:number, s:number}}
+ */
+export function swingError(rng) {
+  const big = rng() < MISHIT_ODDS ? MISHIT : 1;
+  return { a: jitter(rng, AIM_ERR, big), p: jitter(rng, POWER_ERR, big), s: jitter(rng, SPIN_ERR, big) };
 }
 
 /**
@@ -152,6 +220,7 @@ export function botMove(s, world, court, rng) {
   const pick = decide(s, world, court), b = world.get(me);
   if (pick.option) chooseAfterHit(s, pick.option);
   b.x = pick.from.x; b.z = pick.from.z;
-  const a = pick.a + (rng() * 2 - 1) * AIM_ERR, p = clamp(pick.p + (rng() * 2 - 1) * POWER_ERR, MIN_PULL, 1);
-  return pick.k ? { by: me, a, p, from: pick.from, k: pick.k, o: pick.o } : { by: me, a, p, from: pick.from };
+  const e = swingError(rng), a = pick.a + e.a, p = clamp(pick.p + e.p, MIN_PULL, 1), sp = Math.round(clamp(e.s, -1, 1) * 100) / 100;
+  // a send carries no spin (Coop's house rules); a plain shot carries what the swing put on it
+  return pick.k ? { by: me, a, p, from: pick.from, k: pick.k, o: pick.o } : { by: me, a, p, from: pick.from, ...(sp ? { s: sp } : {}) };
 }

@@ -43,21 +43,6 @@ const WALL = { x0: 5.4, x1: 5.95, out: 7, h: 0.45 }, FAR = { z0: far(17.3), z1: 
 const DECK = { x0: -13, x1: -7, z0: 2, z1: far(18.5), y: 0.3 }, WALK = { half: 1.6, y: 0.45, z0: far(18.26) };
 const HOUSE = { x0: -19.5, x1: -4.6, z0: far(22), z1: far(31), h: 3.5 };
 const POSTS = [-9.5, -3, 3.8, 10.6, far(16.5)], POST_X = 6.45, STRAND = 6.75;
-/**
- * The guests. The playing camera looks up the lawn from behind the striker with a narrow lens (on a phone held upright it
- * takes in only a few metres either side), so four sit on the far wall facing down the lawn, where they are in the picture
- * from the start; one sits on the beach-side wall halfway up and one stands at the deck steps, for the strokes aimed across.
- * yaw faces the lawn; seat is the top of the wall (null: standing).
- */
-const SIT = WALL.h + PLAZA.y, FARSEAT = FAR.z0 + 0.24;
-export const SEATS = [
-  { look: 'coral', x: 2.35, z: FARSEAT, yaw: 186, seat: SIT, ground: PLAZA.y },
-  { look: 'sun', x: 3.05, z: FARSEAT, yaw: 192, seat: SIT, ground: PLAZA.y },
-  { look: 'teal', x: -2.4, z: FARSEAT, yaw: 172, seat: SIT, ground: PLAZA.y },
-  { look: 'berry', x: -3.1, z: FARSEAT, yaw: 168, seat: SIT, ground: PLAZA.y },
-  { look: 'stripe', x: WALL.x0 + 0.24, z: 11.2, yaw: -100, seat: SIT, ground: PLAZA.y },
-  { look: 'leaf', x: -WALL.x0 + 0.45, z: 7.6, yaw: 110, seat: null, ground: PLAZA.y },
-];
 const CONC = 0xb8b5ad, COPING = 0xc4c1b9, PAINT = 0xf7f7f2, TIMBER = 0x6f5137, DARK = 0x2f2218, CREAM = 0xe6dcc4, LINEN = 0xefece2, DUNE = 0x857858;
 const WARM = 0xffb463;
 
