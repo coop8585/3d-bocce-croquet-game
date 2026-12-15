@@ -71,6 +71,7 @@ let stageFailed = false;
 function ensureStage() {
   if (stage || stageFailed) return stage;
   try {
+    if (new URLSearchParams(location.search).has('no3d')) throw new Error('asked for no 3D view (?no3d)');   // test hook: the menus as a browser without WebGL shows them
     play.hidden = false;
     stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
     window.__stage = stage;   // test hook

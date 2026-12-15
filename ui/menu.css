@@ -69,7 +69,8 @@ html.no3d .home{background:linear-gradient(180deg,#bfe3f7 0%,#e3f2fb 46%,#6db464
 .p-tile small{font-size:11.5px;line-height:1.15;color:var(--soft)}
 .t-croquet{--tint:#dff3e3;--tint-d:#9fcfab}.t-bocce{--tint:#ffe9d6;--tint-d:#e9bd97}.t-bots{--tint:#e1ecff;--tint-d:#a9c3ee}.t-join{--tint:#fff3c9;--tint-d:#e3cf87}
 @media (max-width:350px){.p-tile small{display:none}.p-tile{min-height:76px}.p-play-words b{font-size:27px}}
-@media (max-height:560px){.p-tile{min-height:0;grid-template-columns:auto;padding:6px 4px}.p-tile small,.home .p-tile-ico{display:none}.p-play{min-height:58px}}
+@media (max-height:560px){.p-tile{min-height:44px;padding:6px 4px}.p-tile small,.home .p-tile-ico{display:none}.p-play{min-height:56px;padding:4px 16px}.home .p-play-ico{width:34px;height:34px}.p-play-words b{font-size:24px}
+  .m-tab{min-height:48px}.m-tab-play{min-height:58px;margin-top:-10px}.m-chip{min-height:48px}.m-face{width:36px;height:36px}.p-art{display:none}}
 .invite .p-play{min-height:60px}
 
 /* ---- the tabs along the bottom ---- */

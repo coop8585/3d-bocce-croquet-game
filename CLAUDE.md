@@ -34,6 +34,15 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - `test/croquet-online.test.js` runs the whole croquet game under Node with a stand-in screen (no browser): one phone in an online match, fed the room's news through `remote()`, its clock run with `tick()`. Add a case there when the online handling in `sims/croquet/game.js` changes.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
 
+## Home screen and menus
+- The page opens on the menus (`#home`), bright, over the live 3D yard. `ui/shell.js` draws the top bar (your face and name, the settings gear), the screen in view and the five tabs fixed along the bottom: Shop, Equipment, Play, Leaders, Social. Styles are in `ui/menu.css`, scoped to `.home`; the match HUD keeps its dark glass.
+- One 3D view for the whole app (`Stage` in `#stage`). Behind the menus it shows the home scene (`ui/home3d.js`): the player's own look standing in Coop's backyard with a mallet, idling at about 30 frames a second. `html.menu` hides the match HUD. A match throws the home scene away and builds its own yard; leaving a match builds it again.
+- A browser that cannot make the 3D view gets `html.no3d`: a painted lawn and the player's hero art. `?no3d` in the address forces it, for testing.
+- Play screen: PLAY opens the New game sheet (game, court, mode) and its button starts a room to invite friends. Four tiles: Croquet and Bocce open the same sheet on that game, Practice starts a croquet Teams match against bots on this phone, Join asks for a room code. Sharing one phone is inside the sheet, closed by default. A phone that has never picked a game starts on croquet.
+- The lobby, an invite (`?join=CODE`) and "finding your match" are all drawn on the Play screen. Tapping your name opens the sheet for your name and player.
+- The menus never show a currency, a loot bag, a stat upgrade, a price or a stranger to play. Decided 2026-12-15; what a purchase unlocks is not settled.
+- The version shown in Settings is `APP_VERSION` in `sims/common/version.js`; `test/version.test.js` keeps it equal to `package.json`.
+
 ## Game rules as built
 - **Units:** feet and inches, mph. Never metric on screen.
 - **Bocce:**
@@ -93,7 +102,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - When the art changes a player's outfit, change their in-game figure to match.
 
 ## Media
-- `media/intro.mp4` is the home screen's hero loop and `media/trailer.mp4` plays when a croquet match is won. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
+- `media/trailer.mp4` plays when a croquet match is won. `media/intro.mp4` was the old home screen's hero loop; since the 3D home screen (2026-12-15) nothing plays it. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
 
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
@@ -103,6 +112,8 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- The new home screen on a real iPhone: the 3D yard behind the menus (frame rate, heat, battery), the safe areas round the top bar and the tabs, and the sheet's scroll under a finger.
+- The home screen with no 3D view (`?no3d`) on a real phone.
 - Hold-to-loft under a real finger.
 - Four-phone 2 v 2 on the live server.
 - The link-preview card in Messages.
