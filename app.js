@@ -1,5 +1,6 @@
 // BackYard Bocce & Croquet: 3D bocce and croquet against friends who are somewhere else, each on their own phone.
-// This file is the shell: the home screen (start a room, join one, or share one phone), the room lobby, the on-court HUD
+// This file is the shell: the home screen (your player in the yard, Play, the tabs along the bottom), the sheets that
+// set up a game (start a room, join one, practise against bots, or share one phone), the room lobby, the on-court HUD
 // (kept small so the 3D view fills the phone), the drawer for everything secondary, and the finger gestures.
 import { Stage } from './lib/stage.js';
 import { LOOKS, LOOK_ORDER } from './lib/figure.js';
@@ -8,13 +9,12 @@ import { createBocce, TEAMS } from './sims/bocce/game.js';
 import { createCroquet } from './sims/croquet/game.js';
 import { COLORS } from './sims/croquet/course.js';
 import { COURTS, cleanCourt, courtOf } from './sims/common/courts.js';
-import { CROQUET_VERSION } from './sims/common/version.js';
-import { heroStyle } from './lib/portraits.js';
-
-const $ = (sel, root = document) => root.querySelector(sel);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const btn = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = onClick; return b; };
-const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
+import { CROQUET_VERSION, APP_VERSION } from './sims/common/version.js';
+import { heroStyle, FACE_CROP } from './lib/portraits.js';
+import { $, el, btn, store, icon, radio, reduceMotion } from './ui/dom.js';
+import { createShell } from './ui/shell.js';
+import { createHomeScene } from './ui/home3d.js';
+import { SCREENS } from './ui/screens.js';
 
 export const CREDITS = { author: 'Matthew Norris', contributors: ['Coop Da Scoop', 'MegaWattMatt'] };
 const GAMES = {
@@ -30,7 +30,7 @@ const cleanLook = (v, i = 0) => (LOOKS[v] ? v : LOOK_ORDER[i % LOOK_ORDER.length
 // ---- what this phone remembers: who you are, the last game you picked, and the players for a shared-phone game ----
 const saved = store.get('sf.setup', {}) || {};
 const setup = {
-  game: GAMES[saved.game] ? saved.game : 'bocce',
+  game: GAMES[saved.game] ? saved.game : 'croquet',
   bocceSize: saved.bocceSize === 4 ? 4 : 2,
   count: { bocce: 2, croquet: 2, ...(saved.count && typeof saved.count === 'object' ? saved.count : {}) },
   players: DEFAULT_NAMES.map((name, i) => { const p = Array.isArray(saved.players) ? saved.players[i] : null; return { name: cleanName(p && p.name, ''), look: cleanLook(p && p.look, i) }; }),
@@ -58,28 +58,59 @@ const home = $('#home'), play = $('#play'), host = $('#stage');
 let stage = null, game = null;
 /** The room this phone is in: { session, code, seat, token, room } */
 let online = null, pending = [], notice = '', busy = false, gone = '';
+/** Looking for the room this phone was in when the page was last open: { code, tries } */
+let finding = null;
 let joinCode = (new URLSearchParams(location.search).get('join') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 if (joinCode.length !== 5) joinCode = '';
 
-// ---------------------------------------------------------------- home
-function keepPlace(render) { // the page is rebuilt on every choice: keep the reader's place and the keyboard focus
-  const y = window.scrollY, at = [...home.querySelectorAll('button,input,summary')].indexOf(document.activeElement);
-  home.textContent = ''; render();
-  window.scrollTo(0, y);
-  if (at >= 0) { const f = home.querySelectorAll('button,input,summary')[at]; if (f) f.focus({ preventScroll: true }); }
+// ---------------------------------------------------------------- the 3D view behind the menus
+// One 3D view for the whole app. Behind the menus it shows the home scene (ui/home3d.js: your player in Coop's backyard);
+// a match takes it over. A browser that cannot make the view gets the menus over a painted lawn and the player's art.
+let stageFailed = false;
+/** @type {ReturnType<typeof createHomeScene>|null} */ let scene3d = null;
+function ensureStage() {
+  if (stage || stageFailed) return stage;
+  try {
+    if (new URLSearchParams(location.search).has('no3d')) throw new Error('asked for no 3D view (?no3d)');   // test hook: the menus as a browser without WebGL shows them
+    play.hidden = false;
+    stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
+    window.__stage = stage;   // test hook
+  } catch (err) { stageFailed = true; stage = null; play.hidden = true; document.documentElement.classList.add('no3d'); console.warn('no 3D view', err); }
+  return stage;
+}
+/** The menus, over the home scene. */
+function showMenus() {
+  const root = document.documentElement;
+  home.hidden = false; root.classList.add('menu'); root.classList.remove('playing');
+  if (ensureStage()) {
+    play.hidden = false; stage.show(); stage.resize();
+    if (!scene3d) { try { scene3d = createHomeScene(stage, { look: setup.players[0].look, still: reduceMotion() }); } catch (err) { console.warn('no home scene', err); root.classList.add('no3d'); } }
+  }
+}
+function hideMenus() {
+  if (scene3d) { scene3d.dispose(); scene3d = null; }
+  shell.closeSheet(); home.hidden = true; document.documentElement.classList.remove('menu');
+}
+
+// ---------------------------------------------------------------- home: the pieces the screens and sheets are made of
+/** CSS that shows a player's face (cut from their card art, lib/portraits.js) in a round frame. */
+function faceStyle(look) {
+  const c = FACE_CROP[look] || FACE_CROP.polo, w = 100 / (2 * c.r), h = w * 4 / 3;   // the card is 3:4; sizes are percentages of the frame
+  return { backgroundImage: `url(art/players/${look}-card.webp)`, backgroundSize: `${w.toFixed(1)}% auto`, backgroundPosition: `${((c.x * w - 50) / (w - 100) * 100).toFixed(1)}% ${((c.y * h - 50) / (h - 100) * 100).toFixed(1)}%` };
 }
 function lookPicker(p, label, onPick) {
   const looks = el('div', 'looks'); looks.setAttribute('role', 'radiogroup'); looks.setAttribute('aria-label', label);
   for (const id of LOOK_ORDER) {
     const b = btn('look', null, () => { p.look = id; save(); onPick(); }); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(id === p.look)); b.setAttribute('aria-label', LOOKS[id].name);
-    const im = el('img'); im.src = `art/players/${id}-card.webp`; im.alt = ''; im.width = 420; im.height = 560; im.loading = 'lazy'; b.append(im);
+    const im = el('img'); im.src = `art/players/${id}-card.webp`; im.alt = ''; im.width = 420; im.height = 560; im.loading = 'lazy'; b.append(im, el('span', 'look-name', LOOKS[id].name));
     looks.append(b);
   }
   return looks;
 }
-function nameInput(p, label, placeholder) {
+function nameInput(p, label, placeholder, onDone) {
   const name = el('input'); name.type = 'text'; name.maxLength = 14; name.value = p.name; name.placeholder = placeholder; name.setAttribute('aria-label', label); name.autocomplete = 'off'; name.enterKeyHint = 'done';
   name.oninput = () => { p.name = name.value.slice(0, 14); save(); };
+  if (onDone) name.onchange = onDone;
   return name;
 }
 const creditsLine = () => `Created by ${CREDITS.author}. Contributors: ${CREDITS.contributors.join(', ')}.`;
@@ -95,96 +126,132 @@ function courtPicker(game) {
   }
   return box;
 }
-/**
- * The home screen's opening shot: the six players lined up on the beach club lawn, a 4 s loop. Muted, inline and looping so
- * it can start on its own; a phone that will not autoplay (iPhone Low Power Mode, reduced motion) shows its first frame.
- * Built once and kept, so redrawing the home screen does not restart it.
- */
-let heroVid = null;
-function heroVideo() {
-  if (heroVid) return heroVid;
-  const v = /** @type {HTMLVideoElement} */ (el('video', 'hero-vid'));
-  v.muted = true; v.loop = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto';
-  v.poster = 'media/intro.jpg'; v.width = 1280; v.height = 720; v.setAttribute('aria-label', 'The six players lined up on the beach club lawn at night');
-  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!still) { v.autoplay = true; v.src = 'media/intro.mp4'; const p = v.play(); if (p && p.catch) p.catch(() => { /* no autoplay here: the poster stays */ }); }
-  heroVid = v; return v;
+/** A button with a drawn icon in front of its words. */
+function iconBtn(cls, name, text, onClick) { const b = btn(cls, null, onClick); b.append(icon(name), el('span', null, text)); return b; }
+function noticeLine(role = 'alert') { const p = el('p', 'notice', notice); p.setAttribute('role', role); return p; }
+/** Draw the menus again (the screen in view and any open sheet). Nothing to draw while a match is on. */
+function renderHome() { if (!game) shell.repaint(); }
+const renderLobby = renderHome;   // the lobby is the Play screen while this phone is in a room
+
+// ---------------------------------------------------------------- the Play screen
+// Friends on their own phones is the main way to play, so PLAY starts a room. The four tiles under it: either game
+// straight into its set-up, a practice match against bots, and joining a friend's room with a code.
+function playScreen(v) {
+  if (online) return lobbyScreen(v);
+  if (finding) return findingScreen(v);
+  const g = GAMES[setup.game], away = loadSeat(), stack = el('div', 'p-stack');
+  if (document.documentElement.classList.contains('no3d')) {   // no 3D view: the player's art stands in for the figure
+    const im = el('img', 'p-art'); im.src = `art/players/${setup.players[0].look}-hero.webp`; im.alt = ''; im.width = 600; im.height = 800; v.append(im);
+  }
+  if (away && away.left) {   // this player walked out of a croquet match that is still being played: a bot has their ball until they come back
+    const still = el('section', 'm-card still'); still.append(el('p', null, `Your croquet match is still going (room ${away.code}).`));
+    still.append(iconBtn('m-btn m-btn-blue', 'play', 'Rejoin your match', () => rejoin()), btn('link', 'Forget this match', () => { clearSeat(); renderHome(); }));
+    stack.append(still);
+  }
+  if (notice && !shell.sheetOpen) stack.append(noticeLine());
+  if (joinCode) {
+    const j = el('section', 'm-card invite'); j.append(el('h2', null, `You are invited to room ${joinCode}`));
+    j.append(el('p', 'm-muted', 'Tap your name at the top to pick your name and player, then join. The match starts when the host is ready.'));
+    const go = iconBtn('p-play', 'play', busy ? 'One moment' : `Join room ${joinCode}`, () => joinRoom(joinCode)); go.disabled = busy; j.append(go);
+    j.append(btn('link', 'Not joining? Start your own game instead', () => { joinCode = ''; history.replaceState(null, '', location.pathname); notice = ''; renderHome(); }));
+    stack.append(j);
+  } else {
+    const go = btn('p-play', null, () => openSetup()); go.disabled = busy; go.setAttribute('aria-label', `Play ${g.name.toLowerCase()} with friends`);
+    const words = el('span', 'p-play-words'); words.append(el('b', null, busy ? 'One moment' : 'PLAY'), el('small', null, `${g.name} with friends · ${courtOf(setup.game, setup.court[setup.game]).name}`));
+    go.append(icon('play', 'ico p-play-ico'), words); stack.append(go);
+    const tiles = el('div', 'p-tiles');
+    const tile = (cls, name, label, sub, onClick) => { const b = btn(`p-tile ${cls}`, null, onClick); b.append(icon(name, 'ico p-tile-ico'), el('b', null, label), el('small', null, sub)); tiles.append(b); };
+    tile('t-croquet', 'croquet', 'Croquet', 'Nine wickets', () => openSetup('croquet'));
+    tile('t-bocce', 'bocce', 'Bocce', 'First to 11', () => openSetup('bocce'));
+    tile('t-bots', 'bot', 'Practice', 'You v bots', startPractice);
+    tile('t-join', 'join', 'Join', 'Got a code?', openJoin);
+    stack.append(tiles);
+  }
+  v.append(stack);
 }
-const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(on)); return b; };
 
-function renderHome() {
-  if (online) return renderLobby();
-  keepPlace(() => {
-    const g = GAMES[setup.game], away = loadSeat();
-    if (away && away.left) {   // this player walked out of a croquet match that is still being played: a bot has their ball until they come back
-      const still = el('section', 'block still'); still.append(el('p', null, `Your croquet match is still going (room ${away.code}).`));
-      still.append(btn('act wide', 'Rejoin your match', () => rejoin()), btn('link', 'Forget this match', () => { clearSeat(); renderHome(); }));
-      home.append(still);
+// ---- the sheets: set up a game, join one, and who you are ----
+/** Set up a game and start a room for it. kind: open it on that game. */
+function openSetup(kind) {
+  if (kind && GAMES[kind]) { setup.game = kind; save(); }
+  notice = '';
+  shell.openSheet('New game', body => {
+    const g = GAMES[setup.game];
+    const grid = el('div', 'games'); grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', 'Choose a game');
+    for (const id of Object.keys(GAMES)) {
+      const b = radio(btn('game', null, () => { setup.game = id; save(); renderHome(); }), id === setup.game);
+      b.append(icon(id, 'ico game-ico'), el('b', null, GAMES[id].name), el('span', null, GAMES[id].blurb)); grid.append(b);
     }
-    const hero = el('section', 'hero'), copy = el('div', 'hero-copy');
-    const h1 = el('h1'); h1.append('Bocce and croquet with friends, wherever they are.'); copy.append(h1);
-    copy.append(el('p', 'lede', 'Everyone plays from their own phone. Start a game, text the link, and take your turns from the couch, the porch or three states away.'));
-    hero.append(copy, heroVideo()); home.append(hero);
-
-    const you = el('section', 'block'); you.append(el('h2', null, 'You'));
-    const card = el('div', 'player'); card.append(nameInput(setup.players[0], 'Your name', 'Your name'), lookPicker(setup.players[0], 'Your player', renderHome)); you.append(card); home.append(you);
-
-    if (joinCode) {
-      const j = el('section', 'block'); j.append(el('h2', null, `You are invited to room ${joinCode}`));
-      j.append(el('p', 'muted', 'Pick your name and player above, then join. The match starts when the host is ready.'));
-      j.append(btn('link', 'Not joining? Start your own game instead', () => { joinCode = ''; history.replaceState(null, '', location.pathname); notice = ''; renderHome(); }));
-      home.append(j);
+    body.append(grid, courtPicker(setup.game));
+    if (setup.game === 'bocce') {
+      const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams');
+      for (const n of [2, 4]) seg.append(radio(btn(null, n === 2 ? '1 v 1, two phones' : '2 v 2, four phones', () => { setup.bocceSize = n; save(); renderHome(); }), n === setup.bocceSize));
+      body.append(seg);
     } else {
-      const gs = el('section', 'block'); gs.append(el('h2', null, 'Game'));
-      const grid = el('div', 'games'); grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', 'Choose a game');
-      for (const id of Object.keys(GAMES)) {
-        const b = radio(btn('game', null, () => { setup.game = id; save(); renderHome(); }), id === setup.game);
-        b.append(el('b', null, GAMES[id].name), el('span', null, GAMES[id].blurb)); grid.append(b);
-      }
-      gs.append(grid);
-      gs.append(courtPicker(setup.game));
-      if (setup.game === 'bocce') {
-        const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams');
-        for (const n of [2, 4]) seg.append(radio(btn(null, n === 2 ? '1 v 1, two phones' : '2 v 2, four phones', () => { setup.bocceSize = n; save(); renderHome(); }), n === setup.bocceSize));
-        gs.append(seg);
-      } else {
-        const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams or a race');
-        for (const m of ['teams', 'race']) seg.append(radio(btn(null, m === 'teams' ? 'Teams' : 'Race', () => { setup.croquetMode = m; save(); renderHome(); }), m === setup.croquetMode));
-        gs.append(seg);
-        if (setup.croquetMode === 'teams') {
-          const balls = el('div', 'seg'); balls.setAttribute('role', 'radiogroup'); balls.setAttribute('aria-label', 'How many balls');
-          for (const n of TEAM_BALLS) balls.append(radio(btn(null, `${n} balls`, () => { setup.balls = n; save(); renderHome(); }), n === setup.balls));
-          gs.append(balls, el('p', 'muted', 'Bots fill every seat a friend does not take.'));
-        } else gs.append(el('p', 'muted', 'Two to four players; four play doubles, Blue & Black against Red & Yellow. Start once everyone you invited has joined.'));
-      }
-      home.append(gs);
-
-      const js = el('section', 'block'); js.append(el('h2', null, 'Got a code from a friend?'));
-      const row = el('form', 'join'); const code = el('input'); code.type = 'text'; code.maxLength = 5; code.placeholder = 'ABCDE'; code.setAttribute('aria-label', 'Room code'); code.autocapitalize = 'characters'; code.autocomplete = 'off'; code.spellcheck = false;
-      const go = el('button', 'act', 'Join'); go.type = 'submit';
-      row.onsubmit = e => { e.preventDefault(); const c = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length === 5) joinRoom(c); else { notice = 'A room code is five letters and numbers.'; renderHome(); } };
-      row.append(code, go); js.append(row); home.append(js);
-
-      // same place, one phone: still here, but not the main way to play
-      const d = el('details', 'block same'); d.open = setup.sharing; d.ontoggle = () => { if (setup.sharing !== d.open) { setup.sharing = d.open; save(); } };
-      d.append(el('summary', null, 'All in the same place? Share this phone'));
-      const n = localCount(), seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'How many players');
-      for (const c of localSizes()) seg.append(radio(btn(null, g.sizeLabel(c, teamsPicked()), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
-      d.append(seg);
-      const list = el('div', 'players');
-      for (let i = 1; i < n; i++) {
-        const p = setup.players[i], color = setup.game === 'bocce' ? TEAMS[i % 2] : COLORS[i], rowP = el('div', 'player'), top = el('div', 'player-top');
-        const dot = el('span', 'dot'); dot.style.background = color.hex;
-        top.append(dot, nameInput(p, `Player ${i + 1} name`, DEFAULT_NAMES[i]), el('span', 'side', color.name)); rowP.append(top, lookPicker(p, `Player ${i + 1} character`, renderHome)); list.append(rowP);
-      }
-      d.append(list, btn('act wide', `Play ${g.name.toLowerCase()} on this phone`, startLocal)); home.append(d);
+      const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Teams or a race');
+      for (const m of ['teams', 'race']) seg.append(radio(btn(null, m === 'teams' ? 'Teams' : 'Race', () => { setup.croquetMode = m; save(); renderHome(); }), m === setup.croquetMode));
+      body.append(seg);
+      if (setup.croquetMode === 'teams') {
+        const balls = el('div', 'seg'); balls.setAttribute('role', 'radiogroup'); balls.setAttribute('aria-label', 'How many balls');
+        for (const n of TEAM_BALLS) balls.append(radio(btn(null, `${n} balls`, () => { setup.balls = n; save(); renderHome(); }), n === setup.balls));
+        body.append(balls, el('p', 'm-muted', 'Bots fill every seat a friend does not take.'));
+      } else body.append(el('p', 'm-muted', 'Two to four players; four play doubles, Blue & Black against Red & Yellow. Start once everyone you invited has joined.'));
     }
-    if (notice) { const p = el('p', 'notice', notice); p.setAttribute('role', 'alert'); home.append(p); }
-    const foot = el('footer', 'credits'); foot.append(el('span', null, creditsLine())); home.append(foot);
-    const bar = el('div', 'go'), cta = btn('cta', busy ? 'One moment' : joinCode ? `Join room ${joinCode}` : `Start ${g.name.toLowerCase()} and invite friends`, () => (joinCode ? joinRoom(joinCode) : createRoom()));
-    cta.disabled = busy; bar.append(cta); home.append(bar);
-  });
+    if (notice) body.append(noticeLine());
+    const cta = iconBtn('m-btn m-btn-green m-btn-big', 'share', busy ? 'One moment' : `Start ${g.name.toLowerCase()} and invite friends`, createRoom); cta.disabled = busy; cta.dataset.autofocus = '';
+    body.append(cta, el('p', 'm-muted centre', 'Everyone plays from their own phone. You get a link to text.'));
+
+    // same place, one phone: still here, but not the main way to play
+    const d = /** @type {HTMLDetailsElement} */ (el('details', 'same')); d.open = setup.sharing; d.ontoggle = () => { if (setup.sharing !== d.open) { setup.sharing = d.open; save(); } };
+    d.append(el('summary', null, 'All in the same place? Share this phone'));
+    const n = localCount(), seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'How many players');
+    for (const c of localSizes()) seg.append(radio(btn(null, g.sizeLabel(c, teamsPicked()), () => { setup.count[setup.game] = c; save(); renderHome(); }), c === n));
+    d.append(seg);
+    const list = el('div', 'players');
+    for (let i = 1; i < n; i++) {
+      const p = setup.players[i], color = setup.game === 'bocce' ? TEAMS[i % 2] : COLORS[i], rowP = el('div', 'player'), top = el('div', 'player-top');
+      const dot = el('span', 'dot'); dot.style.background = color.hex;
+      top.append(dot, nameInput(p, `Player ${i + 1} name`, DEFAULT_NAMES[i]), el('span', 'side', color.name)); rowP.append(top, lookPicker(p, `Player ${i + 1} character`, renderHome)); list.append(rowP);
+    }
+    d.append(list, iconBtn('m-btn m-btn-white', 'phone', `Play ${g.name.toLowerCase()} on this phone`, startLocal)); body.append(d);
+  }, () => { notice = ''; });
 }
+function openJoin() {
+  notice = '';
+  shell.openSheet('Join a friend', body => {
+    body.append(el('p', 'm-muted', 'Type the five-character room code your friend sent you.'));
+    const row = el('form', 'join'), code = el('input'); code.type = 'text'; code.maxLength = 5; code.placeholder = 'ABCDE'; code.setAttribute('aria-label', 'Room code'); code.autocapitalize = 'characters'; code.autocomplete = 'off'; code.spellcheck = false; code.dataset.autofocus = '';
+    const go = el('button', 'm-btn m-btn-green', busy ? 'One moment' : 'Join'); go.type = 'submit'; go.disabled = busy;
+    row.onsubmit = e => { e.preventDefault(); const c = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length === 5) joinRoom(c); else { notice = 'A room code is five letters and numbers.'; renderHome(); } };
+    row.append(code, go); body.append(row);
+    if (notice) body.append(noticeLine());
+  }, () => { notice = ''; });
+}
+/** Who you are: your name and your player. The figure in the yard changes as you pick. */
+function openProfile() {
+  shell.openSheet('You', body => {
+    const p = setup.players[0], card = el('div', 'player');
+    const name = nameInput(p, 'Your name', 'Your name', renderHome); name.dataset.autofocus = '';
+    card.append(name, lookPicker(p, 'Your player', () => { if (scene3d) scene3d.setLook(p.look); renderHome(); }));
+    body.append(card, btn('m-btn m-btn-green', 'Done', () => shell.closeSheet()));
+  }, renderHome);
+}
+/** Practice: a croquet Teams match on this phone, you against bots, on the croquet court and with the balls last picked. */
+function startPractice() {
+  const p = setup.players[0], bots = []; for (let i = 1; i < setup.balls; i++) bots.push(i);
+  begin('croquet', [{ name: cleanName(p.name, DEFAULT_NAMES[0]), look: p.look }, ...bots.map(botPlayer)], null, setup.court.croquet, { mode: 'teams', bots });
+}
+
+const shell = createShell({ top: $('#m-top'), view: $('#view'), tabs: $('#m-tabs'), sheet: $('#sheet') }, {
+  profile: () => { const p = me(); return { name: p.name, sub: LOOKS[p.look].name, faceStyle: faceStyle(p.look) }; },
+  onProfile: openProfile,
+  onShow(id) { notice = ''; if (scene3d) scene3d.setActive(id === 'play'); },
+  screens: (() => {
+    const ctx = { get shell() { return shell; }, me, credits: creditsLine(), version: APP_VERSION, editProfile: openProfile,
+      playFriends: () => { shell.show('play'); openSetup(); }, joinWithCode: () => { shell.show('play'); openJoin(); } };
+    return { play: playScreen, ...Object.fromEntries(Object.entries(SCREENS).map(([id, draw]) => [id, v => draw(v, ctx)])) };
+  })(),
+});
 
 // ---------------------------------------------------------------- rooms: friends on their own phones
 const WHY = { 'no-room': 'That room has closed or the code is wrong.', full: 'That room is already full.', started: 'That match has already started.', network: 'No connection. Check your signal and try again.', 'not-ready': 'Waiting for every seat to fill.',
@@ -210,7 +277,8 @@ function enterRoom({ code, seat, token, room, left }) {
   // a croquet room made under other rules cannot be played from this phone: forget the seat and say so
   if (room && room.game === 'croquet' && room.v !== CROQUET_VERSION) { clearSeat(); notice = WHY['old-room']; renderHome(); return; }
   // a player who walked out stays marked as out until the room has heard that they are back (comeBack)
-  saveSeat({ code, seat, token, left: !!left && !!room && !!room.started && Array.isArray(room.bots) && room.bots.includes(seat) }); pending = []; gone = '';
+  saveSeat({ code, seat, token, left: !!left && !!room && !!room.started && Array.isArray(room.bots) && room.bots.includes(seat) }); pending = []; gone = ''; finding = null;
+  shell.closeSheet(); if (shell.current !== 'play') shell.show('play');
   const session = new RoomSession({ code, seat, token,
     onRoom(r) { if (!online) return; online.room = r; if (r.started && !game) startOnline(); else if (!game) renderLobby(); },
     onEvents(events) {
@@ -254,27 +322,27 @@ function leaveRoom(why = '') {
   online = null; pending = []; gone = ''; if (keep) saveSeat(keep); else clearSeat(); notice = why;
   if (game) quit(); else renderHome();
 }
-function renderLobby() {
+function lobbyScreen(v) {
   const { room, code, seat } = online, g = GAMES[room.game], hostName = (room.players.find(p => p.seat === 0) || {}).name || 'the host';
   const teams = room.game === 'croquet' && room.mode === 'teams';
   const need = room.game === 'bocce' ? room.seats : teams ? 1 : 2, ready = room.players.length >= need;   // a Teams host can start alone: bots take the open seats
-  keepPlace(() => {
-    const top = el('section', 'lobby');
+  {
+    const top = el('section', 'm-card lobby');
     top.append(el('h1', null, `${g.name} room`));
     const ct = courtOf(room.game, room.court), kind = room.game !== 'croquet' ? '' : teams ? `Teams, ${room.seats} balls · ` : 'Race · ';
-    top.append(el('p', 'muted court-line', `${kind}${ct.name} · ${ct.surface} · ${ct.pace.toLowerCase()}`));
+    top.append(el('p', 'm-muted court-line', `${kind}${ct.name} · ${ct.surface} · ${ct.pace.toLowerCase()}`));
     const c = el('p', 'code', code); c.setAttribute('aria-label', `Room code ${code.split('').join(' ')}`); top.append(c);
     top.append(el('p', 'lede', seat === 0 ? 'Text this link to the people you want to play. They tap it, pick a player and they are in.' : `You are in. ${hostName} starts the match.`));
     const link = inviteLink(code);
-    top.append(btn('act wide', 'Send the invite', async () => {
+    top.append(iconBtn('m-btn m-btn-blue', 'share', 'Send the invite', async () => {
       const text = `Play ${g.name.toLowerCase()} with me on BackYard Bocce & Croquet. Room ${code}:`;
       try { if (navigator.share) { await navigator.share({ title: 'BackYard Bocce & Croquet', text, url: link }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
       try { await navigator.clipboard.writeText(`${text} ${link}`); notice = 'Invite copied. Paste it into a text.'; } catch { notice = `Share this link: ${link}`; }
       if (online && !game) renderLobby();
     }));
-    top.append(el('p', 'muted link-text', link));
-    home.append(top);
-    const seats = el('section', 'block'); seats.append(el('h2', null, room.game === 'bocce' ? `Players (${room.players.length} of ${room.seats})` : teams ? `Players (${room.players.length} of ${room.seats}; bots fill the rest)` : `Players (${room.players.length}, up to 4)`));
+    top.append(el('p', 'm-muted link-text', link));
+    v.append(top);
+    const seats = el('section', 'm-card'); seats.append(el('h2', null, room.game === 'bocce' ? `Players (${room.players.length} of ${room.seats})` : teams ? `Players (${room.players.length} of ${room.seats}; bots fill the rest)` : `Players (${room.players.length}, up to 4)`));
     const list = el('div', 'rows');
     for (let i = 0; i < room.seats; i++) {
       const p = room.players.find(q => q.seat === i), color = room.game === 'bocce' ? TEAMS[i % 2] : COLORS[i], row = el('div', 'row'), dot = el('span', 'dot'); dot.style.background = color.hex;
@@ -282,13 +350,12 @@ function renderLobby() {
       if (!p) row.classList.add('open');
       list.append(row);
     }
-    seats.append(list); home.append(seats);
-    if (notice) { const p = el('p', 'notice', notice); p.setAttribute('role', 'status'); home.append(p); }
-    home.append(btn('link', 'Leave this room', () => leaveRoom()));
-    const bar = el('div', 'go');
+    seats.append(list); v.append(seats);
+    if (notice) v.append(noticeLine('status'));
+    const bar = el('div', 'lobby-go');
     const label = seat !== 0 ? `Waiting for ${hostName} to start` : ready ? 'Start the match' : room.game === 'bocce' ? `Waiting for ${room.seats - room.players.length} more` : 'Waiting for a friend to join';
-    const b = btn('cta', label, startRoom); b.disabled = seat !== 0 || !ready || busy; bar.append(b); home.append(bar);
-  });
+    const b = btn('m-btn m-btn-green m-btn-big', label, startRoom); b.disabled = seat !== 0 || !ready || busy; bar.append(b, btn('link', 'Leave this room', () => leaveRoom())); v.append(bar);
+  }
 }
 async function startRoom() {
   if (busy || !online || online.seat !== 0) return; busy = true;
@@ -455,7 +522,6 @@ const hud = {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = TITLE; });
 
 // ---- the summary card (hud.summary): dark glass, gold trim, the leading side's colour glowing round it ----
-const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 /** @type {{card: HTMLElement, spec: any, done: boolean, timer: any, tick: any, ro: any, draw: (() => void)|null}|null} the card up now */
 let sum = null;
 /** The glow is the side's colour, lifted when that is near black (Black in croquet) so it still shows. */
@@ -604,8 +670,8 @@ $('#btn-quit').onclick = () => { if (leaving()) exit(); };
 // ---------------------------------------------------------------- start and stop a match
 /** more, for croquet: { mode: 'teams' | 'race', bots: the seats a bot plays }. */
 function begin(kind, players, net, court, more = {}) {
-  home.hidden = true; play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
-  if (!stage) stage = new Stage(host, { onDemand: true, label: '3D view of the game. Drag on it to aim and to play a stroke.' });
+  if (!ensureStage()) { notice = 'This browser cannot show the 3D view, so a match cannot start here.'; renderHome(); return; }
+  hideMenus(); play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   stage.show(); stage.resize();
   data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
   const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court) };
@@ -646,9 +712,8 @@ function startOnline() {
 function quit() {
   if (game) { game.dispose(); game = null; window.__game = null; }
   hud.actions([]); hud.power(null); hud.hint(''); hud.turn(null); hud.summary(null); hud.pop(null); hud.bumper(null); closeDrawer(); document.title = TITLE;
-  play.hidden = true; home.hidden = false; document.documentElement.classList.remove('playing');
   if (location.hash === '#play') history.replaceState(null, '', location.pathname + location.search);
-  renderHome();
+  showMenus(); if (shell.current !== 'play') shell.show('play'); else renderHome();
 }
 window.addEventListener('popstate', () => {
   if (!game || location.hash === '#play') return;
@@ -660,15 +725,18 @@ if (location.hash === '#play') history.replaceState(null, '', location.pathname 
 // back on the page with a room still open on this phone: walk straight back into it
 const seatSaved = loadSeat();
 if (seatSaved && joinCode === seatSaved.code) { joinCode = ''; history.replaceState(null, '', location.pathname); }   // the invite to the room this phone is already in
+function findingScreen(v) {
+  const box = el('section', 'm-card lobby'); box.append(el('h1', null, finding.tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', finding.tries ? 'No connection yet. Trying again every few seconds.' : `Room ${finding.code}`));
+  box.append(btn('link', 'Forget this match and start over', () => { clearSeat(); finding = null; renderHome(); })); v.append(box);
+}
 function rejoin(tries = 0) {
   const saved = loadSeat();
-  if (online || game || !saved) return;
-  home.textContent = '';
-  const box = el('section', 'lobby'); box.append(el('h1', null, tries ? 'Reconnecting to your match' : 'Finding your match'), el('p', 'lede', tries ? 'No connection yet. Trying again every few seconds.' : `Room ${saved.code}`));
-  box.append(btn('link', 'Forget this match and start over', () => { clearSeat(); renderHome(); })); home.append(box);
+  if (online || game || !saved) { finding = null; return; }
+  finding = { code: saved.code, tries }; if (shell.current !== 'play') shell.show('play'); else renderHome();
   api.poll(saved.code, 0).then(
-    r => { if (online || game || !loadSeat()) return; enterRoom({ ...saved, room: r.room }); if (!game) renderHome(); },
-    err => { if (online || game || !loadSeat()) return; if (err && err.code === 'no-room') { clearSeat(); notice = 'That match has closed.'; renderHome(); } else setTimeout(() => rejoin(tries + 1), 3000); });
+    r => { if (online || game || !loadSeat()) return; finding = null; enterRoom({ ...saved, room: r.room }); if (!game) renderHome(); },
+    err => { if (online || game || !loadSeat()) { finding = null; return; } if (err && err.code === 'no-room') { clearSeat(); finding = null; notice = 'That match has closed.'; renderHome(); } else setTimeout(() => rejoin(tries + 1), 3000); });
 }
 // (a croquet match this player walked out of waits on the home screen for them to ask)
+showMenus();
 if (seatSaved && !seatSaved.left && !joinCode) rejoin(); else renderHome();
