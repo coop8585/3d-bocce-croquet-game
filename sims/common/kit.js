@@ -75,11 +75,17 @@ export function stand(fig, { x, z, ground = 0, yaw = 0, pelvis, joints, feet, ha
 /** A croquet mallet. Its origin is the centre of the head; the shaft runs up +y; the head lies along z (the swing). */
 export function malletMesh(length = 0.9, color = 0xc9a063) {
   const g = new THREE.Group();
-  const shaft = mesh(new THREE.CylinderGeometry(0.013, 0.013, length, 12), mat(color, { rough: 0.6 })); shaft.position.y = length / 2; g.add(shaft);
+  const shaft = mesh(new THREE.CylinderGeometry(0.013, 0.013, length, 12), mat(color, { rough: 0.6 })); shaft.position.y = length / 2; shaft.userData.part = 'shaft'; g.add(shaft);
   const grip = mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.26, 12), mat(0x2b2b2e, { rough: 0.9 })); grip.position.y = length - 0.13; g.add(grip);
   const head = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.23, 20), mat(0x8a5a2b, { rough: 0.55 })); head.rotation.x = Math.PI / 2; g.add(head);
-  for (const s of [-1, 1]) { const band = mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.018, 20), mat(0xe8e2d2, { rough: 0.5 })); band.rotation.x = Math.PI / 2; band.position.z = s * 0.1; g.add(band); }
+  for (const s of [-1, 1]) { const band = mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.018, 20), mat(0xe8e2d2, { rough: 0.5 })); band.rotation.x = Math.PI / 2; band.position.z = s * 0.1; band.userData.part = 'bands'; g.add(band); }
   return g;
+}
+/** The mallet's stock colours, and a player's own (ui/equipment.js). Looks only: every mallet hits the same. */
+export const MALLET = { shaft: 0xc9a063, bands: 0xe8e2d2 };
+/** Colour a mallet's shaft and the bands on its head: colors { shaft, bands }, or null for the stock mallet. */
+export function tintMallet(m, colors = null) {
+  m.traverse(n => { const part = n.userData.part, mt = /** @type {any} */ (n).material; if (part && mt) mt.color.set((colors && colors[part]) || MALLET[part]); });
 }
 /** Put the mallet with its head at `tip` and its shaft toward `pivot` (world points), the head square to `left`. */
 export function aimMallet(m, tip, pivot, left) {

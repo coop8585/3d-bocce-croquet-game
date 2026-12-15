@@ -33,7 +33,7 @@ const mixPose = (a, b, u) => { const o = {}; for (const k in a) o[k] = lerp(a[k]
 /**
  * net: null to play on this device, or { mine: [seat, ...], send(event) } when the other players are on their own phones.
  */
-export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '' }) {
+export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '', onResult = null }) {
   // the court: its surface sets the ball physics (court.js) and its yard the scene
   const court = cleanCourt('bocce', courtId), place = courtOf('bocce', court), turf = court === 'turf';
   const { buildYard, MOOD, POST_X } = turf ? turfYard : shellYard;
@@ -62,7 +62,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
   const hideGuide = () => { aimLine.hide(); arc.count = 0; landRing.visible = restRing.visible = false; };
   const pallinoM = ballMesh(PALLINO_R, '#ffd23c'); pallinoM.visible = false; root.add(pallinoM);
   const inTag = label('IN', { size: 0.26 }); inTag.visible = false; root.add(inTag);
-  /** @type {{mesh: THREE.Mesh, body: any, team: number}[]} */ let balls = [];
+  /** @type {{mesh: THREE.Mesh, body: any, team: number}[]} */ let balls = [], told = '';
   let pallinoB = null;
   const figs = players.map(p => { const f = new Figure({ look: p.look }); f.root.visible = false; root.add(f.root); return f; });
   const dirNow = () => (m.end === 0 ? 1 : -1);
@@ -254,6 +254,9 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     if (pallinoB) { watch(pallinoB, true); glide(0.9); }   // the head stays in view below the card
     if (over) {
       phase = 'over';
+      // tell the shell who won, once a match (it keeps this phone's own record; nothing in the match depends on it)
+      const key = `${m.frame}-${m.score.join('-')}`, side = m.players.filter(p => p.team === m.winner);
+      if (onResult && told !== key) { told = key; onResult({ game: 'bocce', mode: mode === 4 ? '2v2' : '1v1', winners: side.map(p => p.id), names: side.map(p => p.name), score: [...m.score], key }); }
       hud.summary({ ...card, sticky: true,
         actions: [{ label: 'Rematch', primary: true, onClick: () => { rematch(); if (net) net.send({ t: 'rematch' }); } }, { label: net ? 'Leave' : 'Change game', onClick: onExit }] });
       pump();   // a rematch may already be waiting from another phone
@@ -274,7 +277,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     behind(0); glide(2.4);
     clock.after(2.5, beginTurn);
   }
-  function rematch() { hud.summary(null); clock.clear(); queue.length = 0; playing = null; anim = null; if (held && held !== pallinoM) root.remove(held); held = null; clearBalls(); m = rules.newMatch({ mode, names: players.map(p => p.name) }); hud.log('New match'); behind(0); glide(1.2); clock.after(1.2, beginTurn); }
+  function rematch() { told = ''; hud.summary(null); clock.clear(); queue.length = 0; playing = null; anim = null; if (held && held !== pallinoM) root.remove(held); held = null; clearBalls(); m = rules.newMatch({ mode, names: players.map(p => p.name) }); hud.log('New match'); behind(0); glide(1.2); clock.after(1.2, beginTurn); }
 
   // ---- playing with people on other phones: every throw travels as its aim, its power and the lie it left ----
   const snap = () => ({ m: JSON.parse(JSON.stringify(m)), balls: balls.map(b => ({ x: b.body.x, z: b.body.z, team: b.team, out: !!b.body.out })), pallino: pallinoB ? { x: pallinoB.x, z: pallinoB.z } : null });

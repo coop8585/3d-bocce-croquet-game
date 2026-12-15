@@ -11,7 +11,8 @@ import { COLORS } from './sims/croquet/course.js';
 import { COURTS, cleanCourt, courtOf } from './sims/common/courts.js';
 import { CROQUET_VERSION, APP_VERSION } from './sims/common/version.js';
 import { heroStyle, FACE_CROP } from './lib/portraits.js';
-import { $, el, btn, store, icon, radio, reduceMotion } from './ui/dom.js';
+import { $, el, btn, store, icon, radio, reduceMotion, setCalm } from './ui/dom.js';
+import { profileStore, recordResult, addFriends, malletColors } from './lib/profile.js';
 import { createShell } from './ui/shell.js';
 import { createHomeScene } from './ui/home3d.js';
 import { SCREENS } from './ui/screens.js';
@@ -53,6 +54,20 @@ function localCount() {
 const botPlayer = seat => { const look = LOOK_ORDER[seat % LOOK_ORDER.length]; return { name: `${LOOKS[look].name} (bot)`, look }; };
 const save = () => store.set('sf.setup', setup);
 const me = () => ({ name: cleanName(setup.players[0].name, ''), look: setup.players[0].look });   // a blank name is filled in by the room: Player 1, Player 2, ...
+// The player's gear, settings, record and recent friends (lib/profile.js): one record on this phone, never sent to a room.
+const profile = profileStore((() => { try { return window.localStorage; } catch { return null; } })());
+/** Put the profile to work: the Reduce motion setting, and the mallet and the idle of the figure in the yard. */
+function applyProfile() {
+  const p = profile.get(); setCalm(p.settings.motion === 'on');
+  if (scene3d) { scene3d.setMallet(malletColors(p)); scene3d.setStill(reduceMotion()); }
+}
+/** A match has ended (the games call this once): keep it in this phone's record. seats: the seats this phone's player holds. */
+function noteResult(r, seats, court) {
+  try {
+    profile.update(p => recordResult(p, { id: online ? `${online.code}:${r.game}:${r.key}` : '', at: Date.now(), game: r.game, court: courtOf(r.game, court).name, mode: r.mode, online: !!online,
+      winners: r.names, won: r.winners.some(i => seats.includes(i)), wickets: r.wickets ? seats.reduce((a, i) => a + (r.wickets[i] || 0), 0) : 0 }));
+  } catch (err) { console.warn('result not kept', err); }
+}
 
 const home = $('#home'), play = $('#play'), host = $('#stage');
 let stage = null, game = null;
@@ -84,7 +99,7 @@ function showMenus() {
   home.hidden = false; root.classList.add('menu'); root.classList.remove('playing');
   if (ensureStage()) {
     play.hidden = false; stage.show(); stage.resize();
-    if (!scene3d) { try { scene3d = createHomeScene(stage, { look: setup.players[0].look, still: reduceMotion() }); } catch (err) { console.warn('no home scene', err); root.classList.add('no3d'); } }
+    if (!scene3d) { try { scene3d = createHomeScene(stage, { look: setup.players[0].look, still: reduceMotion(), mallet: malletColors(profile.get()) }); } catch (err) { console.warn('no home scene', err); root.classList.add('no3d'); } }
   }
 }
 function hideMenus() {
@@ -247,7 +262,7 @@ const shell = createShell({ top: $('#m-top'), view: $('#view'), tabs: $('#m-tabs
   onProfile: openProfile,
   onShow(id) { notice = ''; if (scene3d) scene3d.setActive(id === 'play'); },
   screens: (() => {
-    const ctx = { get shell() { return shell; }, me, credits: creditsLine(), version: APP_VERSION, editProfile: openProfile,
+    const ctx = { get shell() { return shell; }, me, credits: creditsLine(), version: APP_VERSION, editProfile: openProfile, profile, applyProfile, practice: startPractice,
       playFriends: () => { shell.show('play'); openSetup(); }, joinWithCode: () => { shell.show('play'); openJoin(); } };
     return { play: playScreen, ...Object.fromEntries(Object.entries(SCREENS).map(([id, draw]) => [id, v => draw(v, ctx)])) };
   })(),
@@ -488,7 +503,7 @@ const hud = {
   attention(text) {
     if (!document.hidden) return;
     document.title = `${text} | BackYard Bocce & Croquet`;
-    try { if (navigator.vibrate) navigator.vibrate(120); } catch { /* not allowed */ }
+    try { if (navigator.vibrate && profile.get().settings.vibrate) navigator.vibrate(120); } catch { /* not allowed */ }
   },
   /**
    * A finger on the 3D view. h.onMove gets { dx, dy } as fractions of the view and { px, py } in pixels, with the view's w and h.
@@ -674,8 +689,9 @@ function begin(kind, players, net, court, more = {}) {
   hideMenus(); play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   stage.show(); stage.resize();
   data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
-  const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court) };
-  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [] });
+  const seats = net ? net.mine : [0];   // the seats this phone's player holds: their own online, the first on a shared phone
+  const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court), onResult: r => noteResult(r, seats, court) };
+  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [], mallet: { seats, ...malletColors(profile.get()) } });
   window.__game = game; window.__stage = stage;   // test hooks
   if (location.hash !== '#play') history.pushState(null, '', '#play');
 }
@@ -694,6 +710,7 @@ function startLocal() {
 function startOnline() {
   const { room, seat } = online, person = (p, i) => ({ name: cleanName(p.name, DEFAULT_NAMES[i]), look: cleanLook(p.look, i) });
   const bots = room.game === 'croquet' && Array.isArray(room.bots) ? room.bots : [];   // the seats a bot plays: the ones nobody took, and the ones whose player has walked out
+  profile.update(p => addFriends(p, room.players.filter(q => q.seat !== seat).map(q => q.name), room.game, Date.now()));   // Social: who you played with lately
   if (room.game === 'croquet' && room.mode === 'teams') {
     // one player for every seat: the person in it, or a bot in a seat nobody took (a seat on room.bots that a person holds is theirs, with a bot playing it for now)
     const players = Array.from({ length: room.seats }, (_, i) => { const p = room.players.find(q => q.seat === i); return p ? person(p, i) : botPlayer(i); });
@@ -738,5 +755,5 @@ function rejoin(tries = 0) {
     err => { if (online || game || !loadSeat()) { finding = null; return; } if (err && err.code === 'no-room') { clearSeat(); finding = null; notice = 'That match has closed.'; renderHome(); } else setTimeout(() => rejoin(tries + 1), 3000); });
 }
 // (a croquet match this player walked out of waits on the home screen for them to ask)
-showMenus();
+applyProfile(); showMenus();
 if (seatSaved && !seatSaved.left && !joinCode) rejoin(); else renderHome();
