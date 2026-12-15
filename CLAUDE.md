@@ -29,7 +29,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
   - `window.__game.tick(seconds)`
   - `window.__game.throw(power, aim, loft)` for bocce, `window.__game.stroke(power, aim)` for croquet
   - croquet also has `choose('foot' | 'roll' | 'mallet' | 'lie')` after a hit, `place(sideDegrees)` for the mallet-head step, `put(id, x, z)` to set a ball down, and `bots` (the seats a bot plays)
-  - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page
+  - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page (`&looks=ari,polo` picks the players, by seat)
   - `window.__stage` exposes the renderer, for draw-call counts.
 - `test/croquet-online.test.js` runs the whole croquet game under Node with a stand-in screen (no browser): one phone in an online match, fed the room's news through `remote()`, its clock run with `tick()`. Add a case there when the online handling in `sims/croquet/game.js` changes.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
@@ -90,14 +90,23 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - `room.mjs` must import `webcrypto` from `node:crypto`, and CI must use netlify-cli@26, the same version as the laptop.
 
 ## Players and art
-- Players: Polo, Shades, Cap, Brad, JBock and Haus. Their looks are defined in `lib/figure.js` (`LOOKS`), with heights and builds checked by `test/players.test.js`.
+- Players: Polo, Shades, Cap, Brad, JBock, Haus and Ari. Their looks are defined in `lib/figure.js` (`LOOKS`), with heights and builds checked by `test/players.test.js`.
   - Brad is 3 in shorter, pudgy, with a backwards navy cap.
   - JBock is 1 in shorter and lean.
   - Haus is full height and broad.
+  - Ari is a child: 21 in shorter (about 4 ft 2 in), slim, in a red polo over grey track pants. Added 2026-12-14 at Cooper's ask.
+- Ari is the one `junior` in `LOOKS`. A junior is stood and equipped to their own size, and nothing else about the game changes for them (physics never reads the figure):
+  - `stand()` in `sims/common/kit.js` draws a junior's stance to their size about the spot they stand on (`reach`), so every joint bends as a grown-up's does and the feet stay on the turf.
+  - Croquet: `poseStriker` in `sims/croquet/stance.js` scales the one mallet for a junior and back to full size for everyone else, and sets the stance back and the mallet up by what the full-size ball did not shrink.
+  - Bocce: `poseThrower` in `sims/bocce/game.js` stands a junior nearer the line, so the shorter arm lets go where a grown-up's does.
+  - `test/stance.test.js` and `test/bocce-thrower.test.js` hold it. The six grown-ups are posed exactly as before.
+- Bots and seats with no look of their own keep to the six grown-ups (`AUTO_LOOKS` in `lib/figure.js`): a junior is only ever picked.
+- `CROQUET_VERSION` was not raised for Ari (the match state is unchanged). A phone still on a page loaded before him draws a player who picked Ari as one of the six until it reloads. That is looks only, with one corner: if that phone is the one playing the bots, in Coop's backyard, and a player who picked Ari in the fourth seat has left, it plays his stand-in bot as Brad, lost turns and all (every phone still agrees, since the lost turn travels through the room).
 - **Card art is Matthew's stylized 3D character art only:**
   - never photo crops;
   - never renders of the in-game figure.
 - He makes the art in Gemini and drops it in `C:\dev\demo-capture`. Images pasted in chat don't reach the disk, so always ask for the folder.
+- **Ari's art is still to make.** `art/players/ari-hero.webp` and `ari-card.webp` are a plain stand-in drawing (not a photo, not a render of the figure) so the picker and the cards have something to show. Replace both with Matthew's art from Ari's photo (Cooper has it; it is not in the repo and must not be), then set `HERO_CROP.ari` and `FACE_CROP.ari` in `lib/portraits.js` again. The prompt is in `docs/player-art-prompts.md`.
 - Use the `player-card-art` skill. The prompts are in `docs/player-art-prompts.md`.
 - When the art changes a player's outfit, change their in-game figure to match.
 
@@ -125,3 +134,4 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Croquet: a send from a ball lying against the beach club's curb, under a real finger.
 - Croquet: side spin from a real finger's pull (the curl's feel, and whether 6° is enough dead zone for a normal pull). A synthetic mouse drag in the preview pane did not strike; the arrow keys and `stroke(power, aim, curl)` did.
 - Croquet: the four USCA rules (clear-through wickets, one bonus shot, off the lawn ends the turn, nothing before wicket 1) in a real match.
+- Ari, the junior figure: how his stance, his small mallet and his throw look on a real phone, and his card art (a stand-in for now).

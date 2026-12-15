@@ -3,7 +3,7 @@
 import { THREE } from '../../lib/stage.js';
 import { Figure } from '../../lib/figure.js';
 import { ftIn, mph } from '../../lib/units.js';
-import { AimLine, ballMesh, stand, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
+import { AimLine, ballMesh, stand, reach, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
 import * as rules from './rules.js';
 import { COURT, R, PALLINO_R, MASS, PALLINO_MASS, makeWorld as makeCourtWorld, throwBall, releasePoint, speedFor, angleFor, loftFor, forecast, pallinoValid } from './court.js';
 import * as shellYard from './scene.js';
@@ -25,10 +25,23 @@ function joints(o) {
 const stride = s => 0.3 + 0.3 * s;
 const topPose = s => ({ z: -0.03 * s, y: 0.93 - 0.03 * s, tip: 6 + 18 * s, arm: 14 - 84 * Math.pow(s, 0.8), elbow: 26 - 21 * Math.min(1, s * 3), knee: 10 + 12 * s, armL: 4 + 14 * s, twist: -6 * s, step: 0 });
 // l: loft 0..1. A lofted throw lets go later in the swing, the arm higher and the body more upright, and follows through high.
-const relPose = (s, l = 0) => ({ z: 0.5 * stride(s), y: 0.78 - 0.14 * s + 0.08 * l, tip: (34 + 16 * s) * (1 - 0.45 * l), arm: 12 + 75 * l, elbow: 6, knee: (45 + 45 * s) * (1 - 0.4 * l), armL: -12 - 16 * s, twist: 8 * s, elbowL: 30, step: 1 });
+export const relPose = (s, l = 0) => ({ z: 0.5 * stride(s), y: 0.78 - 0.14 * s + 0.08 * l, tip: (34 + 16 * s) * (1 - 0.45 * l), arm: 12 + 75 * l, elbow: 6, knee: (45 + 45 * s) * (1 - 0.4 * l), armL: -12 - 16 * s, twist: 8 * s, elbowL: 30, step: 1 });
 const thruPose = (s, l = 0) => ({ z: 0.66 * stride(s), y: 0.82 - 0.14 * s + 0.06 * l, tip: (28 + 16 * s) * (1 - 0.5 * l), arm: Math.min(165, 52 + 34 * s + 72 * l), elbow: 16, knee: (28 + 30 * s) * (1 - 0.4 * l), armL: -18 - 14 * s, twist: 12 * s, elbowL: 30, step: 1 });
 const endPose = s => ({ z: 0.7 * stride(s), y: 0.9, tip: 10, arm: 24, elbow: 24, knee: 14, armL: -4, twist: 4, elbowL: 24, step: 1 });
 const mixPose = (a, b, u) => { const o = {}; for (const k in a) o[k] = lerp(a[k] ?? b[k], b[k] ?? a[k], u); return o; };
+/**
+ * Stand the thrower for a release at rp (court.releasePoint), throwing along d (+1 or -1) and turned to yaw, in the body pose
+ * o (topPose .. endPose) for a pull of 0..1. Returns where the ball sits in the throwing hand.
+ * A junior's stance is drawn to their size (stand() in kit.js), so they stand that much nearer the line: the shorter arm
+ * and step still bring the hand to where a full-size player lets go. The ball is full size in the smaller hand.
+ */
+export function poseThrower(f, { rp, d, yaw, o, pull }) {
+  const s = o.step || 0, L = stride(pull || 0.5), k = reach(f);
+  stand(f, { x: rp.x, z: rp.z - d * STAND_BACK * k, yaw, pelvis: [BX, o.y, o.z], joints: joints(o),
+    feet: { L: [BX + FOOT, L * s, Math.sin(Math.PI * s) * 0.05], R: [BX - FOOT, 0, 0] } });
+  const w = f.j.wristR.getWorldPosition(V3()), q = f.j.wristR.getWorldQuaternion(new THREE.Quaternion());
+  return V3(0, -0.085 * k, 0.045 * k).applyQuaternion(q).add(w);
+}
 
 /**
  * net: null to play on this device, or { mine: [seat, ...], send(event) } when the other players are on their own phones.
@@ -108,10 +121,8 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
   function pose(o, a) {
     const pl = m.turn ? m.turn.player : 0, f = figs[pl], d = dirNow(), rp = releasePoint(d, 0);
     const yaw = (d > 0 ? 0 : 180) + a * 1;   // aim is measured the same way from either end (see court.releasePoint)
-    const s = o.step || 0, L = stride(pull || 0.5);
-    stand(f, { x: rp.x, z: rp.z - d * STAND_BACK, yaw, pelvis: [BX, o.y, o.z], joints: joints(o),
-      feet: { L: [BX + FOOT, L * s, Math.sin(Math.PI * s) * 0.05], R: [BX - FOOT, 0, 0] } });
-    if (held) { const w = f.j.wristR.getWorldPosition(V3()), q = f.j.wristR.getWorldQuaternion(new THREE.Quaternion()); held.position.copy(V3(0, -0.085, 0.045).applyQuaternion(q).add(w)); }
+    const hand = poseThrower(f, { rp, d, yaw, o, pull });
+    if (held) held.position.copy(hand);
     stage.shadowFocus(V3(rp.x, 0, rp.z + d * 2), 7);
   }
   function showThrower() {

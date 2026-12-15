@@ -1,4 +1,4 @@
-# Player art: Brad, JBock, Haus
+# Player art: Brad, JBock, Haus, Ari
 
 Make one image per player in your image tool. Attach two things each time:
 
@@ -23,8 +23,15 @@ Save each result as a PNG or JPG in `art\players\incoming\` in the repo folder, 
 
 > [style block] The person is Haus: hair buzzed very short, light brown; fair skin; a short light-brown goatee and moustache; dark sunglasses worn on the face. Build: broad and bulky through the shoulders, chest and arms, strong but not sculpted (little muscle definition), the same height as the reference character. Outfit: casual navy T-shirt; light grey shorts to just above the knee; white tennis shoes. Pose: playing bocce, relaxed stance, holding a green bocce ball in his right hand at waist height, looking toward the viewer.
 
+## Ari
+
+Added 2026-12-14. His two images in `art\players` (`ari-hero.webp`, `ari-card.webp`) are a plain stand-in drawing for now. Make his art the same way, from his photo (Cooper has it; keep the photo out of the repo), save it as `ari`, and set `HERO_CROP.ari` and `FACE_CROP.ari` in `lib\portraits.js` again once it is cropped.
+
+> [style block] The person is Ari, a young boy with short sandy-blond hair. Build: a child, slim, far shorter than the reference character (about 4 ft 2 in), with a child's larger head for his body. Outfit: bright red short-sleeved polo shirt, untucked, no logo; charcoal grey track pants; white trainers. Pose: playing croquet, holding a child-size wooden croquet mallet with both hands in front of him, the head resting by a blue croquet ball, looking toward the viewer.
+
 ## Checks before saving
 
 - The face matches the photo (hair colour, hairline, facial hair).
 - Brad looks shorter and rounder, JBock lean, Haus broad, next to the existing cards.
+- Ari looks like a child next to the existing cards, not a small adult.
 - Lawn background, no sky, same soft light and shadow as `polo-hero.webp`.
