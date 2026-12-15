@@ -1,4 +1,4 @@
-# Sportifacts 3D: bocce and croquet. One page, plus one function that keeps the rooms friends play in.
+# BackYard Bocce & Croquet. One page, plus one function that keeps the rooms friends play in.
 [build]
   command = "npm run build"
   publish = "dist"

@@ -1,18 +1,18 @@
-# Sportifacts 3D: project instructions
+# BackYard Bocce & Croquet: project instructions
 
 ## What it is
 - 3D bocce and nine-wicket croquet, played mostly on iPhones by friends who are in different places, each on their own phone.
 - Sharing one phone is a side option only. Never present it as the main way to play.
 - **Live:** https://3d-bocce-croquet-game.netlify.app/
 - **Repo:** public, `pipingtoolset/3d-bocce-croquet-game`, branch `main`
-- **Local:** `C:\dev\projects\sportifacts`
-- **Netlify:** site `3d-bocce-croquet-game` (ID `3802d4df-eff0-48ad-9bda-37b8bc19fbd2`) on the Flexible Piping Solutions team. `sportifacts.netlify.app` is dead.
+- **Local:** the main checkout of this repo, under `C:\dev\projects`. Run every command below from the repo folder.
+- **Netlify:** site `3d-bocce-croquet-game` (ID `3802d4df-eff0-48ad-9bda-37b8bc19fbd2`) on the Flexible Piping Solutions team.
 
 ## Release rules
 - **A push to `main` is a production release.** GitHub's Deploy workflow publishes it. Always publish a preview first and ask Matthew before pushing.
 - Preview from the repo folder:
   ```powershell
-  cd C:\dev\projects\sportifacts; npm run check; netlify deploy --dir dist --no-build --functions netlify/functions --site 3802d4df-eff0-48ad-9bda-37b8bc19fbd2
+  npm run check; netlify deploy --dir dist --no-build --functions netlify/functions --site 3802d4df-eff0-48ad-9bda-37b8bc19fbd2
   ```
 - Commits are authored as MegaWattMatt with the GitHub no-reply address; the repo's git config already does this. Never put a personal email in the public history.
 - End every commit with the Co-Authored-By line.
@@ -20,7 +20,7 @@
 
 ## Build and test
 - `npm run check` runs lint, typecheck, the Node tests and the esbuild build into `dist`. It must pass before any deploy.
-- Local preview with online rooms working: `npm run dev` (`scripts/dev-server.mjs`, port 8888: the real room function with rooms kept in memory, this computer only), or the `sportifacts-netlify-dev` entry in `C:\dev\.claude\launch.json`.
+- Local preview with online rooms working: `npm run dev` (`scripts/dev-server.mjs`, port 8888: the real room function with rooms kept in memory, this computer only).
 - To test two phones on one computer, open `http://127.0.0.1:8888` in one tab and `http://localhost:8888` in another: each address keeps its own saved seat. Use a private window for a third phone.
 - Stop the dev server when a test is done. A copy left running keeps the room function it started with, and the next test talks to it.
 - The preview pane runs animation at about 2 fps. Scripted tests fast-forward instead:

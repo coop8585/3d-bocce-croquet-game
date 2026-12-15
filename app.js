@@ -1,4 +1,4 @@
-// Sportifacts 3D: bocce and croquet against friends who are somewhere else, each on their own phone.
+// BackYard Bocce & Croquet: 3D bocce and croquet against friends who are somewhere else, each on their own phone.
 // This file is the shell: the home screen (start a room, join one, or share one phone), the room lobby, the on-court HUD
 // (kept small so the 3D view fills the phone), the drawer for everything secondary, and the finger gestures.
 import { Stage } from './lib/stage.js';
@@ -267,8 +267,8 @@ function renderLobby() {
     top.append(el('p', 'lede', seat === 0 ? 'Text this link to the people you want to play. They tap it, pick a player and they are in.' : `You are in. ${hostName} starts the match.`));
     const link = inviteLink(code);
     top.append(btn('act wide', 'Send the invite', async () => {
-      const text = `Play ${g.name.toLowerCase()} with me on Sportifacts. Room ${code}:`;
-      try { if (navigator.share) { await navigator.share({ title: 'Sportifacts 3D', text, url: link }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+      const text = `Play ${g.name.toLowerCase()} with me on BackYard Bocce & Croquet. Room ${code}:`;
+      try { if (navigator.share) { await navigator.share({ title: 'BackYard Bocce & Croquet', text, url: link }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
       try { await navigator.clipboard.writeText(`${text} ${link}`); notice = 'Invite copied. Paste it into a text.'; } catch { notice = `Share this link: ${link}`; }
       if (online && !game) renderLobby();
     }));
@@ -420,7 +420,7 @@ const hud = {
   /** It is this phone's turn: say so even if the player has looked away. */
   attention(text) {
     if (!document.hidden) return;
-    document.title = `${text} | Sportifacts`;
+    document.title = `${text} | BackYard Bocce & Croquet`;
     try { if (navigator.vibrate) navigator.vibrate(120); } catch { /* not allowed */ }
   },
   /**

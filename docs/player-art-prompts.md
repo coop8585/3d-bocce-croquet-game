@@ -3,9 +3,9 @@
 Make one image per player in your image tool. Attach two things each time:
 
 1. The player's headshot.
-2. One existing card as the style reference: `C:\dev\projects\sportifacts\art\players\polo-hero.webp`.
+2. One existing card as the style reference: `art\players\polo-hero.webp` in the repo folder.
 
-Save each result as a PNG or JPG in `C:\dev\projects\sportifacts\art\players\incoming\`, named `brad`, `jbock` and `haus`. I crop each to the two sizes the app uses (600 x 800 hero, 420 x 560 card), wire them in and replace the photo placeholders.
+Save each result as a PNG or JPG in `art\players\incoming\` in the repo folder, named `brad`, `jbock` and `haus`. I crop each to the two sizes the app uses (600 x 800 hero, 420 x 560 card), wire them in and replace the photo placeholders.
 
 ## Style block (paste at the start of every prompt)
 
