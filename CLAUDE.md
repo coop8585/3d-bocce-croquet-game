@@ -31,6 +31,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
   - croquet also has `choose('foot' | 'roll' | 'mallet' | 'lie')` after a hit, `place(sideDegrees)` for the mallet-head step, `put(id, x, z)` to set a ball down, and `bots` (the seats a bot plays)
   - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page (`&looks=ari,polo` picks the players, by seat)
   - `window.__stage` exposes the renderer, for draw-call counts.
+  - `window.__stage.loseContext()` takes the 3D view away as a phone short of memory does, and `restoreContext()` gives it back; `window.__stage.lost` says which. Each event lands a moment after the call.
 - `test/croquet-online.test.js` runs the whole croquet game under Node with a stand-in screen (no browser): one phone in an online match, fed the room's news through `remote()`, its clock run with `tick()`. Add a case there when the online handling in `sims/croquet/game.js` changes.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
 
@@ -74,6 +75,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
   - Both lawns are 55 ft by 27 ft 6 in (half tournament size plus 10 percent: `SCALE` in `sims/croquet/course.js`).
   - The beach club has a 6 in concrete curb instead of a boundary: balls bank off it (`CURB` in `course.js`), and the aim dots show the bank once the power is set, for a send too. No ball is ever set down in the concrete: for a send from a ball lying against the curb the aim steps round (`placeAgainst` in `shots.js`).
   - Coop's backyard: a player playing as Brad loses his 3rd and 13th turns to what Cooper's dogs left (`dogMess` in `rules.js`). Turns are counted per player as they begin, so the shots a wicket or a hit earns never move the count. A bot playing as Brad loses them too. Online it travels as a `forfeit` event.
+  - First-game guide (`sims/croquet/coach.js`): five tips, each shown once on a phone, only on a shot its own player is making, never for a bot. Aim, power, the first wicket run and the first hit stand in the hint line above the buttons (the hit's follows the usual words); the turn passing is a pop card, held back while someone on the same phone is up next. A send and the mallet-head step keep their own hints. What was shown is kept in `localStorage` under `sf.coach.croquet`; with no storage (a private window, Node) the guide says nothing. It is presentation only: no match state, nothing sent to the room, no change to `CROQUET_VERSION`. `skipCoach()`, `resetCoach()` and `coachOn()` are there for a Settings switch; `window.__game.coach` shows `seen` and has `skip()`. `test/croquet-coach.test.js` holds it.
   - When every ball has had a turn (`round` in the match state) a card shows the standings and the plan of the lawn for 5 seconds (`sims/croquet/summary.js`, `roundEnd` in `game.js`). Nothing is played, by a person or a bot, until it closes.
 
 ## Online play
@@ -113,14 +115,21 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 ## Media
 - `media/trailer.mp4` plays when a croquet match is won. `media/intro.mp4` was the old home screen's hero loop; since the 3D home screen (2026-12-15) nothing plays it. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
 
+## Licences
+- `THIRD-PARTY-NOTICES.md` lists everything in the game that someone else made (three.js and OrbitControls, MIT; the Archivo typeface, SIL OFL 1.1, text in `fonts/OFL.txt`; the room server's Netlify packages, MIT). Players see the same list as `licenses.html`, a page that stands alone (its own styles, no scripts) and is copied into `dist` by the list in `scripts/static-files.mjs`.
+- Change both in the same pull request whenever `lib/vendor/`, `fonts/` or `dependencies` in `package.json` change, or someone else's sound, image or model is added. `test/licenses.test.js` holds it.
+
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).
 - No spectators in either game: the beach club's crowd (`GUESTS`, `SEATS`, `crowd.js`, `Figure.simplify`) was removed on 2026-12-13. `react.js` stays for the players who laugh at Brad's mishap.
 - Build scenery with the shared kit in `lib/scenery.js`. Its merged meshes keep each new yard to about 22 meshes on top of the players, who are most of the cost.
+- Losing the 3D view: when a phone takes the WebGL context away, the stage stops drawing (the clock and the match go on) and draws again when the context comes back (`contextLost` and `contextRestored` in `lib/stage.js`, the bookkeeping in `lib/glwatch.js`, `test/glwatch.test.js`). three.js sends the scene to the graphics card again by itself; the stage only rebuilds its lens pass. `stage.onContext` (unset) is called with true or false if a screen wants to say so. A context the phone never gives back still leaves a black view: nothing rebuilds the renderer.
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- Croquet: the first-game guide on a real phone (whether the longer hint lines read well above the buttons on a small iPhone, and that a phone on its side, where the hint line is hidden, simply gets no hint tips).
+- The 3D view coming back on a real iPhone that dropped it under memory pressure. In the desktop preview a forced loss and restore drew the same picture again in both games.
 - The new home screen on a real iPhone: the 3D yard behind the menus (frame rate, heat, battery), the safe areas round the top bar and the tabs, and the sheet's scroll under a finger.
 - The home screen with no 3D view (`?no3d`) on a real phone.
 - Hold-to-loft under a real finger.

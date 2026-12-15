@@ -12,6 +12,7 @@ import { AimLine, ballMesh, malletMesh, V3, clamp, lerp, ease, heading, headingO
 import * as rules from './rules.js';
 import * as shots from './shots.js';
 import { botMove } from './bot.js';
+import { createCoach } from './coach.js';
 import { LAWN, R, MASS, WICKET, WICKETS, STAKES, STAKE_R, SEQ, START, COLORS, heightOn, surfaceOf, makeWorld as makeCourseWorld, speedFor, reach as courseReach, curbed, previewPath } from './course.js';
 import * as backYard from './scene.js';
 import * as turfYard from './scene-turf.js';
@@ -28,8 +29,10 @@ const rad = d => d * Math.PI / 180;
  * mode: 'teams' (partners set at the far stake) or 'race' (every player for themselves).
  * bots: the seats a bot plays. Their turns are played on one phone, the one holding the lowest seat that is not a bot, and
  * reach the others as moves like anyone's. rng: where a bot's swing error comes from (numbers in [0, 1)).
+ * memory: where the first-game guide (coach.js) remembers which tips this phone has seen. Left out: the browser's own
+ * storage. null: no guide. It only changes what the hint line and the pop card say, never the match.
  */
-export function createCroquet({ stage, hud, players, onExit, net = null, court: courtId = '', mode = 'race', bots = [], rng = Math.random }) {
+export function createCroquet({ stage, hud, players, onExit, net = null, court: courtId = '', mode = 'race', bots = [], rng = Math.random, memory = undefined }) {
   // the court: its surface sets the ball physics and the grade (course.js) and its yard the scene
   const court = cleanCourt('croquet', courtId), place = courtOf('croquet', court), turf = court === 'turf';
   const { buildYard, MOOD, CAMERA_BOX, CANOPY = null, LAWN_LOOK = {}, LOOK_UP = 0 } = /** @type {any} */ (turf ? turfYard : backYard);
@@ -61,6 +64,9 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   // placing: { ball, side } while the striker's ball is being set a mallet head from the ball it hit. follow: the ball the camera rolls with.
   // spin: side spin from a power pull that leans off the line of aim (shots.spinFor), -1..1, positive curls left
   let aim = 0, want = 0, pull = 0, spin = 0, anim = null, camMode = 'behind', disposed = false, placing = null, rollT = 0, struck = 0, follow = 0;
+  // the first-game guide, and the wicket this phone's player has just run (which turn, whose): the next aim step may say what it earned
+  const coach = createCoach(memory === undefined ? { hud } : { hud, storage: memory });
+  let earned = null;
   let mish = null, bumped = false;   // Brad's mishap while it plays; the win's video has been shown this match
   const hAt = (x, z) => height(x, z).h;
 
@@ -396,7 +402,10 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (phase !== 'aim') return;
     if (to !== 'place') placing = null;   // the ball stays where it was put
     step = to; pull = 0; spin = 0; actions();
-    hud.hint(hintFor(to));
+    // a plain shot of this phone's own: the first time, the guide's words stand in for the usual hint (a send and the placing step keep theirs)
+    const ran = !!earned && earned.by === s.turn && earned.turns === s.turns; if (to === 'aim') earned = null;
+    if (to === 'place' || sendOf() || !mine()) hud.hint(hintFor(to));
+    else coach.hint(to === 'power' ? 'power' : ran ? ['wicket', 'aim'] : 'aim', hintFor(to));
     refresh(true);
   }
   function refresh(moveCam = false) {
@@ -435,7 +444,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (isBot(s.turn)) return !drivesBots() ? wait() : dog ? mishap(null) : botTurn();   // a bot: this phone plays its turn, or the phone that does will send it
     if (!mine()) return wait();   // someone else's turn, on their own phone
     if (s.phase === 'choose') { phase = 'choose'; showStriker(false); aimLine.hide(); hud.power(null); actions();
-      const hit = s.pending.ball, o = body(hit); hud.hint(`You hit ${COLORS[hit].name} (${shown(hit)}).`);
+      const hit = s.pending.ball, o = body(hit); coach.hint('hit', `You hit ${COLORS[hit].name} (${shown(hit)}).`);
       if (o) glide(cameraFor(o, aim, 3), 0.7);
       if (net) hud.attention('Your turn');
       return; }
@@ -589,6 +598,10 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     hud.log(line); hud.toast(toast);
     if (net) net.send({ ...shot, line, toast, after: snap() });
     phase = 'pause'; showStriker(false); paint(); placeMark();
+    // the guide (presentation only, this phone's own player's shots only): a wicket run is spoken of at the next aim step; the
+    // turn passing gets a card, when nobody on this phone is up next and neither the round card nor Brad's mishap is about to show
+    earned = mine(me) && r.wickets > 0 && r.hit === null && again && s.phase === 'stroke' ? { by: me, turns: s.turns } : null;
+    if (mine(me) && !again && s.phase === 'stroke' && !mine() && !roundDone(was) && !rules.dogMess(s, looks, court)) coach.pop('pass');
     clock.after(s.phase === 'stroke' ? (r.turnOver ? 1.4 : 0.8) : 0.5, () => (roundDone(was) ? roundEnd(() => proceed(true)) : proceed(true)));
   }
   // ---- the end of a round (every player has had a turn): the plan of the lawn, large, for 5 s ----
@@ -627,13 +640,13 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   function rematch() {
     hud.banner(null); hud.summary(null); if (hud.bumper) hud.bumper(null); clock.clear(); queue.length = 0; playing = null; anim = null; botJob = null; for (const m of meshes) if (m) root.remove(m); meshes.fill(null);
     mish = null; poop.visible = false; bumped = false; showStriker(false);
-    world = makeWorld(); s = newGame(); placing = null; want = aim = 0; hud.log('New match'); proceed(true);
+    world = makeWorld(); s = newGame(); placing = null; earned = null; want = aim = 0; hud.log('New match'); proceed(true);
   }
 
   // ---- playing with people on other phones: every shot travels as its aim, its power and the lie it left ----
   const snap = () => ({ s: JSON.parse(JSON.stringify(s)), balls: world.balls.map(b => ({ id: b.id, x: b.x, z: b.z })) });
   function applySnap(o) {
-    s = JSON.parse(JSON.stringify(o.s)); world = makeWorld(); placing = null;
+    s = JSON.parse(JSON.stringify(o.s)); world = makeWorld(); placing = null; earned = null;
     meshes.forEach((m, id) => { if (m && !o.balls.some(b => b.id === id)) hideBall(id); });
     for (const b of o.balls) addBall(b.id, b.x, b.z);
   }
@@ -765,6 +778,8 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     /** Tests: put a ball somewhere on the lawn, bringing it into play if it is not yet. */
     put(id, x, z) { if (!s.players[id] || s.players[id].finished) return; s.players[id].inPlay = true; addBall(id, x, z); if (phase === 'aim') { replace(); refresh(true); } stage.invalidate(); },
     choose, snapshot: snap,
+    /** The first-game guide: coach.on (a tip is still to come), coach.seen, coach.skip(). */
+    coach,
     /** Tests: is Brad's mishap playing? */
     get mishap() { return !!mish; },
     /** Tests: is the end-of-round card holding the game? */
