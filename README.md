@@ -42,6 +42,7 @@ Distances show in feet and inches, speeds in mph. The scoreboard, key moments an
 | Path | What |
 |---|---|
 | `index.html`, `app.css`, `app.js` | Page, styles, home screen, room lobby and on-court HUD |
+| `ui/` | The menus: shell (top bar, five tabs, sheet), the 3D home scene, the screens behind the tabs, their styles |
 | `netlify/functions/room.mjs`, `lib/net.js` | The room server and its browser client |
 | `lib/stage.js`, `lib/figure.js` | three.js stage and the player figure |
 | `lib/units.js` | Metres and m/s inside, ft/in and mph on screen |

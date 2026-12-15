@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>BackYard Bocce &amp; Croquet</title>
 <meta name="description" content="Play bocce and nine-wicket croquet in 3D against friends anywhere, each on your own phone. Start a game, text the link, take your turns. Free, no sign-in.">
-<meta name="theme-color" content="#171514">
+<meta name="theme-color" content="#bfe3f7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -24,10 +24,8 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<main id="home" class="home" aria-label="Set up a game">
-  <section class="hero"><div class="hero-copy"><h1>Bocce and croquet with friends, wherever they are.</h1><p class="lede">Setting up the lawn</p></div></section>
-</main>
 
+<!-- the 3D view and the match HUD. Behind the menus the same view shows the home scene (html.menu hides the HUD). -->
 <div id="play" class="play" hidden>
   <div id="stage" class="stage" tabindex="0"></div>
 
@@ -69,6 +67,13 @@
   <div id="summary" class="summary" hidden></div>
   <div id="banner" class="banner" hidden></div>
 </div>
+<!-- the menus: who you are, the screen in view, the tabs, and the sheet over them -->
+<main id="home" class="home" aria-label="BackYard Bocce &amp; Croquet">
+  <header id="m-top" class="m-top"></header>
+  <section id="view" class="m-view" tabindex="-1" aria-live="off"><p class="m-loading">Setting up the lawn</p></section>
+  <nav id="m-tabs" class="m-tabs" aria-label="Sections"></nav>
+  <div id="sheet" class="sheet" hidden></div>
+</main>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -7,3 +7,6 @@
 //    off the lawn ends the turn; nothing for a hit before wicket 1), and no spectators (no mood on a shot).
 // 5: one hit a turn, whichever ball (a second hit earns nothing).
 export const CROQUET_VERSION = 5;
+
+/** The version of the app, shown in Settings. Keep it in step with package.json (test/version.test.js checks). */
+export const APP_VERSION = '2.2.0';
