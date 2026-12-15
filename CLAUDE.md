@@ -31,6 +31,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
   - croquet also has `choose('foot' | 'roll' | 'mallet' | 'lie')` after a hit, `place(sideDegrees)` for the mallet-head step, `put(id, x, z)` to set a ball down, and `bots` (the seats a bot plays)
   - `scripts/preview.html?game=croquet&mode=teams&players=6&bots=1,2,3` starts one game on a bare page
   - `window.__stage` exposes the renderer, for draw-call counts.
+  - `window.__stage.loseContext()` takes the 3D view away as a phone short of memory does, and `restoreContext()` gives it back; `window.__stage.lost` says which. Each event lands a moment after the call.
 - `test/croquet-online.test.js` runs the whole croquet game under Node with a stand-in screen (no browser): one phone in an online match, fed the room's news through `remote()`, its clock run with `tick()`. Add a case there when the online handling in `sims/croquet/game.js` changes.
 - Headless tests can't judge feel. Real-finger testing on iPhones is Matthew's and Cooper's.
 
@@ -104,9 +105,11 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).
 - No spectators in either game: the beach club's crowd (`GUESTS`, `SEATS`, `crowd.js`, `Figure.simplify`) was removed on 2026-12-13. `react.js` stays for the players who laugh at Brad's mishap.
 - Build scenery with the shared kit in `lib/scenery.js`. Its merged meshes keep each new yard to about 22 meshes on top of the players, who are most of the cost.
+- Losing the 3D view: when a phone takes the WebGL context away, the stage stops drawing (the clock and the match go on) and draws again when the context comes back (`contextLost` and `contextRestored` in `lib/stage.js`, the bookkeeping in `lib/glwatch.js`, `test/glwatch.test.js`). three.js sends the scene to the graphics card again by itself; the stage only rebuilds its lens pass. `stage.onContext` (unset) is called with true or false if a screen wants to say so. A context the phone never gives back still leaves a black view: nothing rebuilds the renderer.
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- The 3D view coming back on a real iPhone that dropped it under memory pressure. In the desktop preview a forced loss and restore drew the same picture again in both games.
 - Hold-to-loft under a real finger.
 - Four-phone 2 v 2 on the live server.
 - The link-preview card in Messages.
