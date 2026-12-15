@@ -1,5 +1,7 @@
 # BackYard Bocce & Croquet: project instructions
 
+How to work here (branches, pull requests, what never goes in this public repo, how to report): @docs/working-with-claude.md
+
 ## What it is
 - 3D bocce and nine-wicket croquet, played mostly on iPhones by friends who are in different places, each on their own phone.
 - Sharing one phone is a side option only. Never present it as the main way to play.
