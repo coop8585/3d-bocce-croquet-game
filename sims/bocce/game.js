@@ -3,7 +3,7 @@
 import { THREE } from '../../lib/stage.js';
 import { Figure } from '../../lib/figure.js';
 import { ftIn, mph } from '../../lib/units.js';
-import { AimLine, ballMesh, stand, reach, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
+import { AimLine, ballMesh, patternBall, stand, reach, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
 import * as rules from './rules.js';
 import { COURT, R, PALLINO_R, MASS, PALLINO_MASS, makeWorld as makeCourtWorld, throwBall, releasePoint, speedFor, angleFor, loftFor, forecast, pallinoValid } from './court.js';
 import * as shellYard from './scene.js';
@@ -46,7 +46,9 @@ export function poseThrower(f, { rp, d, yaw, o, pull }) {
 /**
  * net: null to play on this device, or { mine: [seat, ...], send(event) } when the other players are on their own phones.
  */
-export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '', onResult = null }) {
+export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '', onResult = null, pattern = null }) {
+  // pattern: { teams: [0 | 1, ...], id }: the pattern this phone's player picked, worn by their side's balls on this phone only (looks, never play)
+  const teamBall = team => { const b = ballMesh(R, TEAMS[team].hex); return pattern && pattern.teams.includes(team) ? patternBall(b, pattern.id, TEAMS[team].hex) : b; };
   // the court: its surface sets the ball physics (court.js) and its yard the scene
   const court = cleanCourt('bocce', courtId), place = courtOf('bocce', court), turf = court === 'turf';
   const { buildYard, MOOD, POST_X } = turf ? turfYard : shellYard;
@@ -176,7 +178,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     aim = m.phase === 'ball' && pallinoB ? clamp(headingOf((pallinoB.x - rp.x) * d, (pallinoB.z - rp.z) * d), -AIM_MAX, AIM_MAX) : 0;
     // the ball waiting in the hand
     const isPal = m.phase === 'pallino';
-    held = isPal ? pallinoM : ballMesh(R, TEAMS[m.turn.team].hex);
+    held = isPal ? pallinoM : teamBall(m.turn.team);
     held.visible = true; if (!isPal) root.add(held);
     showThrower(); paint(); actions();
     behind(aim); glide(0.9);
@@ -296,7 +298,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     if (held && held !== pallinoM) root.remove(held);
     held = null; clearBalls(); m = JSON.parse(JSON.stringify(o.m));
     if (o.pallino) { pallinoB = world.add('pallino', o.pallino.x, o.pallino.z, PALLINO_R, PALLINO_MASS); pallinoB.entry = { mesh: pallinoM, body: pallinoB, team: -1, from: V3(), blend: 1 }; pallinoM.visible = true; }
-    o.balls.forEach((b, i) => { const me = ballMesh(R, TEAMS[b.team].hex); root.add(me); const body = world.add(`b${i}`, b.x, b.z, R, MASS); body.out = !!b.out; balls.push({ mesh: me, body, team: b.team, from: V3(), blend: 1 }); });
+    o.balls.forEach((b, i) => { const me = teamBall(b.team); root.add(me); const body = world.add(`b${i}`, b.x, b.z, R, MASS); body.out = !!b.out; balls.push({ mesh: me, body, team: b.team, from: V3(), blend: 1 }); });
     syncMeshes();
     if (m.inTeam !== null && balls.length && pallinoB) { const best = balls.slice().sort((a, b) => gap(a) - gap(b))[0]; inTag.visible = true; inTag.position.set(best.body.x, 0.36, best.body.z); inTag.userData.set('IN', TEAMS[best.team].hex, '#ffffff'); }
     stage.invalidate();

@@ -45,7 +45,7 @@ export function equipmentScreen(view, ctx) {
 
   const b = card('Your bocce ball');
   b.append(el('h3', 's-label', `Pattern: ${pattern.name}`), choices('Bocce ball pattern', PATTERNS, g.pattern, id => pick('pattern', id), { cls: 's-swatches', face: p => ballPicture(p.id) }));
-  b.append(el('p', 'm-muted', 'Saved on this phone. The balls on the court are still plain in your team\'s colour: the pattern is not drawn there yet.'));
+  b.append(el('p', 'm-muted', 'Your side\'s balls wear it on the court, in your team\'s colour, on this phone. Your friends see their own pick on their phones.'));
 
   const c = card('Croquet balls');
   const row = el('div', 's-order'); row.setAttribute('role', 'img'); row.setAttribute('aria-label', `The colours in turn order: ${COLORS.map(x => x.name).join(', ')}`);

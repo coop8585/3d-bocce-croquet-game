@@ -16,6 +16,32 @@ export function ballMesh(r, color) {
   return m;
 }
 
+/** @type {Map<string, any>} one texture for each pattern and colour, shared by every ball that wears it */
+const patternTextures = new Map();
+/**
+ * Paint a pattern on a ball (the bocce ball picked in Equipment): white marks over the ball's own colour. Looks only.
+ * pattern: 'stripe' | 'rings' | 'cross' | 'dots'; anything else, or a place with no canvas (the tests), leaves the ball plain.
+ */
+export function patternBall(ball, pattern, color) {
+  if (!['stripe', 'rings', 'cross', 'dots'].includes(pattern) || typeof document === 'undefined') return ball;
+  const key = `${pattern}:${color}`;
+  let tex = patternTextures.get(key);
+  if (!tex) {
+    // the picture wraps round the ball: x is the way round it, y from pole to pole
+    const W = 256, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); if (!g) return ball;
+    g.fillStyle = color; g.fillRect(0, 0, W, H); g.fillStyle = '#f6f3ed';
+    const band = (y, h) => g.fillRect(0, y - h / 2, W, h);
+    if (pattern === 'stripe') band(H / 2, 26);
+    if (pattern === 'rings') { band(H * 0.3, 9); band(H * 0.7, 9); }
+    if (pattern === 'cross') { band(H / 2, 10); for (const x of [W * 0.25, W * 0.75]) g.fillRect(x - 5, 0, 10, H); }
+    if (pattern === 'dots') for (const [y, off] of [[H * 0.3, 0], [H * 0.5, 0.5], [H * 0.7, 0]]) for (let i = 0; i < 6; i++) { g.beginPath(); g.ellipse(((i + off) / 6) * W + 8, y, 9, 7, 0, 0, Math.PI * 2); g.fill(); }
+    tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; patternTextures.set(key, tex);
+  }
+  ball.material.map = tex; ball.material.color.set(0xffffff); ball.material.needsUpdate = true;
+  return ball;
+}
+
 /** A row of pale dots on the turf from a point along a heading: where the stroke is pointed and about how far it will go. */
 export class AimLine {
   constructor(scene, n = 26) {

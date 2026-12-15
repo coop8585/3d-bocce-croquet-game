@@ -43,6 +43,6 @@ export function leadersScreen(view, ctx) {
     last.append(list); view.append(last);
   }
   const note = card('', 's-flat');
-  note.append(el('p', 'm-muted', 'This is your own record against your friends and the bots, kept on this phone. It is not a world ranking, and it does not follow you to another phone.'));
+  note.append(el('p', 'm-muted', 'This is your own record against your friends, kept on this phone. Practice against bots alone is not counted. It is not a world ranking, and it does not follow you to another phone.'));
   view.append(note);
 }

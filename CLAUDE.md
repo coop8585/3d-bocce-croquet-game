@@ -96,9 +96,9 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - **Locked, do not re-open:** no coins or gems, no loot bags or timers, no stat upgrades, no prices or purchase buttons, no matchmaking with strangers, no made-up players or numbers. Nothing in a menu changes how a ball rolls.
 - The tabs (one file each in `ui/`, listed in `ui/screens.js` with the shared parts; styles in `ui/screens.css`):
   - **Shop** (`shop.js`): nothing is for sale. The Clubhouse is "coming later", friends you invite always play free, and a button to Equipment.
-  - **Equipment** (`equipment.js`): looks only. Mallet shaft and band colours and a bocce ball pattern, from the fixed lists in `lib/profile.js`. The mallet colours show on the figure in the yard and on this phone's own mallet in a croquet match (`tintMallet` in `sims/common/kit.js`); other phones never see them. The bocce pattern is saved but not drawn on the court yet. Croquet ball colours are the turn order and cannot be picked.
+  - **Equipment** (`equipment.js`): looks only. Mallet shaft and band colours and a bocce ball pattern, from the fixed lists in `lib/profile.js`. The mallet colours show on the figure in the yard and on this phone's own mallet in a croquet match (`tintMallet` in `sims/common/kit.js`); other phones never see them. The bocce pattern is drawn on the balls of this phone's own side in a bocce match (`patternBall` in `sims/common/kit.js`), on this phone only. Croquet ball colours are the turn order and cannot be picked.
   - **Play**: in `app.js`.
-  - **Leaders** (`leaders.js`): this phone's own record (played and won per game, wickets run, best run of wins, the last 10 results). Not a world ranking, and it says so.
+  - **Leaders** (`leaders.js`): this phone's own record (played and won per game, wickets run, best run of wins, the last 10 results). Not a world ranking, and it says so. A match against bots alone (Practice, or a room nobody else joined) is not kept: `noteResult` in `app.js` needs two people in the match.
   - **Social** (`social.js`): start a game and invite, join with a code, and the names of up to 12 people played online lately. No online status, gifts or clubs.
   - **Settings** (`settings.js`, behind the gear): name and player, vibrate on your turn, reduce motion, how to play, the licences link, credits and version, and clearing the saved data.
 - All of it is one versioned record on this phone, `sf.profile` (`{ v: 1, gear, settings, stats, results, friends }`), behind `lib/profile.js`: pure functions plus `profileStore`, tested in `test/profile.test.js`. It never travels through a room. Clearing it leaves the name and player (`sf.setup`) and the seat in a room (`sf.room`).
@@ -142,6 +142,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- The bocce ball pattern on a real phone (how it reads at court distance), and that a match against bots alone stays out of the record (the rule was read in the code, not played through).
 - Croquet: the first-game guide on a real phone (whether the longer hint lines read well above the buttons on a small iPhone, and that a phone on its side, where the hint line is hidden, simply gets no hint tips).
 - The 3D view coming back on a real iPhone that dropped it under memory pressure. In the desktop preview a forced loss and restore drew the same picture again in both games.
 - The new home screen on a real iPhone: the 3D yard behind the menus (frame rate, heat, battery), the safe areas round the top bar and the tabs, and the sheet's scroll under a finger.

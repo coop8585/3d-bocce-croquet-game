@@ -61,8 +61,10 @@ function applyProfile() {
   const p = profile.get(); setCalm(p.settings.motion === 'on');
   if (scene3d) { scene3d.setMallet(malletColors(p)); scene3d.setStill(reduceMotion()); }
 }
-/** A match has ended (the games call this once): keep it in this phone's record. seats: the seats this phone's player holds. */
-function noteResult(r, seats, court) {
+/** A match has ended (the games call this once): keep it in this phone's record. seats: the seats this phone's player holds.
+ *  people: how many of the players were people. A match against bots alone is practice and is not kept. */
+function noteResult(r, seats, court, people) {
+  if (people < 2) return;   // practice: nobody but bots to beat, so it is not kept
   try {
     profile.update(p => recordResult(p, { id: online ? `${online.code}:${r.game}:${r.key}` : '', at: Date.now(), game: r.game, court: courtOf(r.game, court).name, mode: r.mode, online: !!online,
       winners: r.names, won: r.winners.some(i => seats.includes(i)), wickets: r.wickets ? seats.reduce((a, i) => a + (r.wickets[i] || 0), 0) : 0 }));
@@ -689,9 +691,10 @@ function begin(kind, players, net, court, more = {}) {
   hideMenus(); play.hidden = false; document.documentElement.classList.add('playing'); window.scrollTo(0, 0);
   stage.show(); stage.resize();
   data.log = []; data.stats = []; hud.banner(null); hud.summary(null); hud.map(null); hud.pop(null); hud.bumper(null); closeDrawer(); ui.toast.hidden = true;
+  const people = players.length - (kind === 'croquet' ? new Set(more.bots || []).size : 0);
   const seats = net ? net.mine : [0];   // the seats this phone's player holds: their own online, the first on a shared phone
-  const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court), onResult: r => noteResult(r, seats, court) };
-  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2 }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [], mallet: { seats, ...malletColors(profile.get()) } });
+  const o = { stage, hud, players, net, onExit: exit, court: cleanCourt(kind, court), onResult: r => noteResult(r, seats, court, people) };
+  game = kind === 'bocce' ? createBocce({ ...o, mode: players.length >= 4 ? 4 : 2, pattern: { teams: [...new Set(seats.map(i => i % 2))], id: profile.get().gear.pattern } }) : createCroquet({ ...o, mode: more.mode === 'teams' ? 'teams' : 'race', bots: more.bots || [], mallet: { seats, ...malletColors(profile.get()) } });
   window.__game = game; window.__stage = stage;   // test hooks
   if (location.hash !== '#play') history.pushState(null, '', '#play');
 }
