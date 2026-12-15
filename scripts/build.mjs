@@ -13,5 +13,5 @@ await mkdir(`${out}/licenses`, { recursive: true });
 await cp('lib/vendor/THREE-LICENSE.txt', `${out}/licenses/THREE-LICENSE.txt`);
 const html = await readFile(`${out}/index.html`, 'utf8');
 if (!html.includes('src="app.js"') || !html.includes('href="app.css"')) throw new Error('index.html no longer points at app.js and app.css');
-await writeFile(`${out}/build.txt`, `Sportifacts 3D: bocce and croquet\n`);
+await writeFile(`${out}/build.txt`, `BackYard Bocce & Croquet\n`);
 console.log('Built to dist/');

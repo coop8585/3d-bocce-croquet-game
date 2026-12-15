@@ -88,5 +88,5 @@ export function devServer(root = ROOT) {
 // run as a program (not loaded by a test): listen on this computer only
 if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
   const port = Number(process.argv[2]) || 8888;
-  devServer().listen(port, '127.0.0.1', () => console.log(`Sportifacts dev server: http://127.0.0.1:${port}/  (rooms are kept in memory)`));
+  devServer().listen(port, '127.0.0.1', () => console.log(`BackYard Bocce & Croquet dev server: http://127.0.0.1:${port}/  (rooms are kept in memory)`));
 }

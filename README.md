@@ -1,4 +1,4 @@
-# Sportifacts 3D: backyard bocce and croquet
+# BackYard Bocce & Croquet
 
 Bocce and nine-wicket croquet in 3D, played against friends who are somewhere else. Everyone uses their own phone:
 one person starts a room, texts the link, and each player takes their turns from wherever they are.
@@ -54,7 +54,7 @@ Distances show in feet and inches, speeds in mph. The scoreboard, key moments an
 ## Commands
 
 ```powershell
-cd C:\dev\projects\sportifacts
+# from the repo folder
 npm ci
 npm run check        # lint, typecheck, tests, production build into dist\
 ```
@@ -70,7 +70,7 @@ project `3d-bocce-croquet-game`. The workflow needs two repository secrets, `NET
 deploy step with a notice. By hand:
 
 ```powershell
-cd C:\dev\projects\sportifacts; npm run build; netlify deploy --prod --dir dist --no-build --functions netlify/functions
+npm run build; netlify deploy --prod --dir dist --no-build --functions netlify/functions
 ```
 
 ## Third-party

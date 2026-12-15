@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { devServer } from '../scripts/dev-server.mjs';
 
 // a small site, with the kinds of thing that must never be served lying beside it
-const base = mkdtempSync(join(tmpdir(), 'sportifacts-dev-')), root = join(base, 'site'), outside = join(base, 'outside');
+const base = mkdtempSync(join(tmpdir(), 'bocce-croquet-dev-')), root = join(base, 'site'), outside = join(base, 'outside');
 for (const dir of [root, join(root, 'sub'), join(root, '.git'), join(root, 'sub', '.hidden'), outside]) mkdirSync(dir, { recursive: true });
 writeFileSync(join(root, 'index.html'), '<!doctype html><title>home</title>');
 writeFileSync(join(root, 'app.js'), 'export const a = 1;');
