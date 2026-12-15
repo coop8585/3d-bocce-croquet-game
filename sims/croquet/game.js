@@ -8,7 +8,7 @@ import { drawFace, preloadFaces } from '../../lib/portraits.js';
 import { roundSummary, sideColor } from './summary.js';
 import { ftIn, mph } from '../../lib/units.js';
 import { rollout } from '../common/world.js';
-import { AimLine, ballMesh, malletMesh, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
+import { AimLine, ballMesh, malletMesh, tintMallet, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
 import * as rules from './rules.js';
 import * as shots from './shots.js';
 import { botMove } from './bot.js';
@@ -32,7 +32,7 @@ const rad = d => d * Math.PI / 180;
  * memory: where the first-game guide (coach.js) remembers which tips this phone has seen. Left out: the browser's own
  * storage. null: no guide. It only changes what the hint line and the pop card say, never the match.
  */
-export function createCroquet({ stage, hud, players, onExit, net = null, court: courtId = '', mode = 'race', bots = [], rng = Math.random, memory = undefined }) {
+export function createCroquet({ stage, hud, players, onExit, net = null, court: courtId = '', mode = 'race', bots = [], rng = Math.random, memory = undefined, onResult = null, mallet: ownMallet = null }) {
   // the court: its surface sets the ball physics and the grade (course.js) and its yard the scene
   const court = cleanCourt('croquet', courtId), place = courtOf('croquet', court), turf = court === 'turf';
   const { buildYard, MOOD, CAMERA_BOX, CANOPY = null, LAWN_LOOK = {}, LOOK_UP = 0 } = /** @type {any} */ (turf ? turfYard : backYard);
@@ -67,7 +67,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   // the first-game guide, and the wicket this phone's player has just run (which turn, whose): the next aim step may say what it earned
   const coach = createCoach(memory === undefined ? { hud } : { hud, storage: memory });
   let earned = null;
-  let mish = null, bumped = false;   // Brad's mishap while it plays; the win's video has been shown this match
+  let mish = null, bumped = false, told = '';   // Brad's mishap while it plays; the win's video has been shown this match
   const hAt = (x, z) => height(x, z).h;
 
   // ---- the lawn ----
@@ -182,6 +182,8 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     for (const f of figs.values()) f.root.visible = f === me;
     if (me) { me.setGrip('L', 0.9); me.setGrip('R', 0.9); }
     mallet.visible = on;
+    // looks only, on this phone only: this phone's player swings the mallet they coloured (ownMallet: { seats, shaft, bands })
+    if (me && ownMallet) tintMallet(mallet, ownMallet.seats.includes(s.turn) && !isBot(s.turn) ? ownMallet : null);
   }
   /** While aiming, the striker is drawn see-through so the ball, the line and the wicket stay in view. */
   const solid = new Map();
@@ -434,6 +436,9 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (disposed) return;
     ghost(false); paint(); placeMark();
     if (s.phase === 'over') { phase = 'over'; showStriker(false); mark.visible = false; aimLine.hide(); hud.turn(null); hud.actions([]); hud.power(null); hud.hint('');
+      // tell the shell who won, once a match (it keeps this phone's own record; nothing in the match depends on it)
+      const key = `${s.turns}-${s.strokesPlayed}`;
+      if (onResult && told !== key) { told = key; onResult({ game: 'croquet', mode: teamGame ? 'teams' : s.doubles ? 'doubles' : 'race', winners: [...s.winner], names: s.winner.map(id => shown(id)), wickets: s.players.map(p => rules.wicketsRun(p)), key }); }
       // the win: the stake-and-celebration clip first (once a match), then the banner
       if (!bumped && hud.bumper) { bumped = true; hud.bumper({ src: 'media/trailer.mp4', poster: 'media/trailer.jpg', label: 'The winning shot', onDone: () => { if (!disposed && phase === 'over') proceed(first); } }); return; }
       const side = s.doubles && s.winSide != null ? rules.SIDES[s.winSide] : null;
@@ -639,7 +644,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
   }
   function rematch() {
     hud.banner(null); hud.summary(null); if (hud.bumper) hud.bumper(null); clock.clear(); queue.length = 0; playing = null; anim = null; botJob = null; for (const m of meshes) if (m) root.remove(m); meshes.fill(null);
-    mish = null; poop.visible = false; bumped = false; showStriker(false);
+    mish = null; poop.visible = false; bumped = false; told = ''; showStriker(false);
     world = makeWorld(); s = newGame(); placing = null; earned = null; want = aim = 0; hud.log('New match'); proceed(true);
   }
 
@@ -669,7 +674,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     if (disposed || !queue.length || playing || (phase !== 'wait' && phase !== 'over')) return;
     if (queue.length > 1 || !isMove(queue[0])) {
       const all = queue.splice(0), reset = all.map(e => e.t).lastIndexOf('rematch'), moves = all.filter((e, i) => i > reset && isMove(e)), last = moves.pop(), prior = moves.pop(), over = s.phase === 'over';
-      if (reset >= 0) { hud.banner(null); if (hud.bumper) hud.bumper(null); world = makeWorld(); s = newGame(); bumped = false; meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
+      if (reset >= 0) { hud.banner(null); if (hud.bumper) hud.bumper(null); world = makeWorld(); s = newGame(); bumped = false; told = ''; meshes.forEach((m, id) => { if (m) { root.remove(m); meshes[id] = null; } }); hud.log('New match'); }
       // the round card is for a round the last of these shots ended. One that ended further back is old news (a phone catching up after a reload)
       const was = prior ? prior.after.s.round ?? 1 : roundOf();
       if (last) { applySnap(last.after); hud.log(last.line); }

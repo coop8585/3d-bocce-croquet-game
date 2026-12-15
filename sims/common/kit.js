@@ -16,6 +16,32 @@ export function ballMesh(r, color) {
   return m;
 }
 
+/** @type {Map<string, any>} one texture for each pattern and colour, shared by every ball that wears it */
+const patternTextures = new Map();
+/**
+ * Paint a pattern on a ball (the bocce ball picked in Equipment): white marks over the ball's own colour. Looks only.
+ * pattern: 'stripe' | 'rings' | 'cross' | 'dots'; anything else, or a place with no canvas (the tests), leaves the ball plain.
+ */
+export function patternBall(ball, pattern, color) {
+  if (!['stripe', 'rings', 'cross', 'dots'].includes(pattern) || typeof document === 'undefined') return ball;
+  const key = `${pattern}:${color}`;
+  let tex = patternTextures.get(key);
+  if (!tex) {
+    // the picture wraps round the ball: x is the way round it, y from pole to pole
+    const W = 256, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); if (!g) return ball;
+    g.fillStyle = color; g.fillRect(0, 0, W, H); g.fillStyle = '#f6f3ed';
+    const band = (y, h) => g.fillRect(0, y - h / 2, W, h);
+    if (pattern === 'stripe') band(H / 2, 26);
+    if (pattern === 'rings') { band(H * 0.3, 9); band(H * 0.7, 9); }
+    if (pattern === 'cross') { band(H / 2, 10); for (const x of [W * 0.25, W * 0.75]) g.fillRect(x - 5, 0, 10, H); }
+    if (pattern === 'dots') for (const [y, off] of [[H * 0.3, 0], [H * 0.5, 0.5], [H * 0.7, 0]]) for (let i = 0; i < 6; i++) { g.beginPath(); g.ellipse(((i + off) / 6) * W + 8, y, 9, 7, 0, 0, Math.PI * 2); g.fill(); }
+    tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; patternTextures.set(key, tex);
+  }
+  ball.material.map = tex; ball.material.color.set(0xffffff); ball.material.needsUpdate = true;
+  return ball;
+}
+
 /** A row of pale dots on the turf from a point along a heading: where the stroke is pointed and about how far it will go. */
 export class AimLine {
   constructor(scene, n = 26) {
@@ -79,11 +105,17 @@ export function stand(fig, { x, z, ground = 0, yaw = 0, pelvis, joints, feet, ha
 /** A croquet mallet. Its origin is the centre of the head; the shaft runs up +y; the head lies along z (the swing). */
 export function malletMesh(length = 0.9, color = 0xc9a063) {
   const g = new THREE.Group();
-  const shaft = mesh(new THREE.CylinderGeometry(0.013, 0.013, length, 12), mat(color, { rough: 0.6 })); shaft.position.y = length / 2; g.add(shaft);
+  const shaft = mesh(new THREE.CylinderGeometry(0.013, 0.013, length, 12), mat(color, { rough: 0.6 })); shaft.position.y = length / 2; shaft.userData.part = 'shaft'; g.add(shaft);
   const grip = mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.26, 12), mat(0x2b2b2e, { rough: 0.9 })); grip.position.y = length - 0.13; g.add(grip);
   const head = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.23, 20), mat(0x8a5a2b, { rough: 0.55 })); head.rotation.x = Math.PI / 2; g.add(head);
-  for (const s of [-1, 1]) { const band = mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.018, 20), mat(0xe8e2d2, { rough: 0.5 })); band.rotation.x = Math.PI / 2; band.position.z = s * 0.1; g.add(band); }
+  for (const s of [-1, 1]) { const band = mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.018, 20), mat(0xe8e2d2, { rough: 0.5 })); band.rotation.x = Math.PI / 2; band.position.z = s * 0.1; band.userData.part = 'bands'; g.add(band); }
   return g;
+}
+/** The mallet's stock colours, and a player's own (ui/equipment.js). Looks only: every mallet hits the same. */
+export const MALLET = { shaft: 0xc9a063, bands: 0xe8e2d2 };
+/** Colour a mallet's shaft and the bands on its head: colors { shaft, bands }, or null for the stock mallet. */
+export function tintMallet(m, colors = null) {
+  m.traverse(n => { const part = n.userData.part, mt = /** @type {any} */ (n).material; if (part && mt) mt.color.set((colors && colors[part]) || MALLET[part]); });
 }
 /** Put the mallet with its head at `tip` and its shaft toward `pivot` (world points), the head square to `left`. */
 export function aimMallet(m, tip, pivot, left) {

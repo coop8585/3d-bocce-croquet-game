@@ -1,0 +1,73 @@
+/* The screens behind the tabs (ui/shop.js, equipment.js, leaders.js, social.js, settings.js): bright cards over the yard.
+   Scoped to .home like ui/menu.css; the match keeps its dark glass. Text on a card is --ink or --soft on white (7:1 and up). */
+.home h3{margin:0}
+.s-label{font:800 15px/1.2 var(--font);color:var(--ink)}
+.s-line{display:flex;align-items:flex-start;gap:8px;font-weight:600}
+.home .s-line .ico{width:22px;height:22px;color:var(--green)}
+.home a.s-link{justify-self:start;display:inline-flex;align-items:center;min-height:44px;padding:0 4px;color:var(--blue-d);font-weight:700;text-decoration:underline;text-underline-offset:3px;border-radius:8px}
+.home a:focus-visible,.home [role="radio"]:focus-visible,.home [role="switch"]:focus-visible{outline:3px solid var(--blue-d);outline-offset:2px}
+.m-card.s-flat{background:rgba(255,255,255,.88);box-shadow:none;padding:12px 16px}
+.home .s-flat .m-muted{color:#3d5646}
+
+/* ---- Equipment: the mallet as picked, and the swatches ---- */
+.s-mallet{margin:0;padding:6px 10px;background:linear-gradient(180deg,#e4f3e7,#cfe9d4);border:2px solid var(--edge);border-radius:16px}
+.s-mallet svg{display:block;width:100%;height:auto;max-height:96px}
+.s-swatches{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.s-swatches button{display:grid;place-items:center;aspect-ratio:1;min-width:44px;min-height:44px;padding:5px;background:#fff;border:2px solid var(--edge);border-radius:14px;box-shadow:0 3px 0 var(--edge);touch-action:manipulation}
+.s-swatches button[aria-checked="true"]{border-color:var(--blue);background:var(--pick);box-shadow:0 3px 0 var(--blue),inset 0 0 0 2px var(--blue)}
+.s-swatches button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--edge)}
+.s-swatch{display:block;width:100%;height:100%;border-radius:9px;border:2px solid rgba(23,50,31,.55)}
+.s-ball,.s-ball svg{display:block;width:100%;height:100%}
+.s-order{display:flex;flex-wrap:wrap;gap:8px}
+.home .s-order .dot{width:22px;height:22px}
+
+/* ---- Shop: what is coming is a notice, not a button ---- */
+.m-card.s-soon{background:rgba(255,255,255,.9);border:2px dashed #8fb59a;box-shadow:none}
+.s-tag,.s-pill{justify-self:start;padding:3px 10px;border-radius:999px;background:#eef2ef;color:#3d5646;font:800 12.5px/1.4 var(--font)}
+
+/* ---- Leaders: the record and the last results ---- */
+.s-game{display:grid;gap:6px}
+.s-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.s-stat{display:grid;justify-items:center;gap:1px;padding:8px 4px;background:#f1f8f2;border:2px solid var(--edge);border-radius:14px;text-align:center}
+.s-stat b{font:900 24px/1.1 var(--font);font-variant-numeric:tabular-nums}
+.s-stat span{font-size:12.5px;font-weight:600;color:var(--soft)}
+.s-streak{font-weight:700}
+.s-results,.s-friends,.s-steps,.s-how ul{margin:0;padding:0;list-style:none}
+.s-results,.s-friends{display:grid}
+.s-result,.s-friend{display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 0;border-bottom:1px solid var(--edge)}
+.s-result:last-child,.s-friend:last-child{border-bottom:0}
+.s-result-main{display:grid;flex:1;min-width:0}
+.s-result-main b{font-weight:800;overflow-wrap:anywhere}
+.s-result-main span{font-size:13.5px;color:var(--soft)}
+.s-pill{flex:none;justify-self:auto}
+.s-pill.s-won{background:#dff3e3;color:var(--green-d)}
+
+/* ---- Social ---- */
+.s-initial{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:12px;background:var(--pick);color:var(--blue-d);font:900 17px/1 var(--font)}
+.s-steps{display:grid;gap:8px;counter-reset:step}
+.s-steps li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start;counter-increment:step}
+.s-steps li::before{content:counter(step);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--blue);color:#fff;font:800 14px/1 var(--font)}
+
+/* ---- Settings ---- */
+.s-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:56px;padding:8px 12px;background:#fff;color:var(--ink);border:2px solid var(--edge);border-radius:16px;box-shadow:0 3px 0 var(--edge);text-align:left;touch-action:manipulation}
+.s-switch-words{display:grid;gap:2px;min-width:0}
+.s-switch-words b{font:800 16px/1.2 var(--font)}
+.s-switch-words small{font-size:13.5px;line-height:1.3;color:var(--soft)}
+.s-knob{position:relative;flex:none;width:52px;height:30px;border-radius:999px;background:#7d9485;transition:background .12s}
+.s-knob::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .12s}
+.s-switch[aria-checked="true"] .s-knob{background:var(--green)}
+.s-switch[aria-checked="true"] .s-knob::after{transform:translateX(22px)}
+.home .s-seg button{flex:1 1 0;padding:0 8px}
+.s-how{border:2px solid var(--edge);border-radius:14px;background:#fff}
+.s-how summary{display:flex;align-items:center;min-height:48px;padding:0 14px;font-weight:800;cursor:pointer;border-radius:12px}
+.s-how ul{display:grid;gap:8px;padding:2px 14px 14px}
+.s-how li{padding-left:14px;border-left:4px solid var(--edge);font-size:15px}
+.home .s-danger{color:#a3221a}
+.home .s-danger .ico{color:#a3221a}
+
+/* ---- the Reduce motion setting (html.calm, set by ui/dom.js setCalm): the same as the phone asking for it ---- */
+html.calm .sheet,html.calm .sheet-card,html.calm .pop,html.calm .pop .pop-icon,html.calm .bumper{animation:none}
+html.calm .m-btn,html.calm .p-play,html.calm .p-tile,html.calm .s-knob,html.calm .s-knob::after{transition:none}
+html.calm *{scroll-behavior:auto}
+@media (prefers-reduced-motion:reduce){.s-knob,.s-knob::after{transition:none}}
+@media (max-width:350px){.s-swatches{gap:5px}.s-swatches button{padding:3px}}

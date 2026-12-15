@@ -27,4 +27,12 @@ export const ICONS = {
   check: svg('<path d="m5 12.5 4.5 4.5L19 7.5" stroke-width="2.4"/>'),
   lock: svg('<rect x="5.5" y="10.5" width="13" height="9.5" rx="2" fill="var(--i2,#fff)"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2" stroke-width="2.2"/>'),
+  // the screens behind the tabs (ui/equipment.js, shop.js, leaders.js, social.js, settings.js)
+  mallet: svg('<path d="M12 21V9"/><rect x="4.5" y="3.5" width="15" height="5.5" rx="1.6" fill="var(--i1,#c98a3c)"/><path d="M8 3.8v5M16 3.8v5" stroke="var(--i2,#fff)" stroke-width="2"/>'),
+  clubhouse: svg('<path d="M4 20v-9l8-6 8 6v9z" fill="var(--i2,#fff)"/><path d="M2.5 11.5 12 4.5l9.5 7"/><path d="M10 20v-5h4v5" fill="var(--i1,#3d8bea)"/><path d="M12 4.5V2.2h3.2l-1 1.1 1 1.2H12" fill="var(--i1,#e5483a)"/>'),
+  vibrate: svg('<rect x="8" y="3.5" width="8" height="17" rx="2" fill="var(--i2,#fff)"/><path d="M4.5 8.5v7M2 10.5v3M19.5 8.5v7M22 10.5v3"/>'),
+  motion: svg('<circle cx="15.5" cy="12" r="5" fill="var(--i1,#ffc533)"/><path d="M2.5 8.5h6M2 12h5M2.5 15.5h6"/>'),
+  book: svg('<path d="M4 5.5c2.8-1.2 5.4-1.2 8 .4v13.6c-2.6-1.6-5.2-1.6-8-.4z" fill="var(--i2,#fff)"/><path d="M20 5.5c-2.8-1.2-5.4-1.2-8 .4v13.6c2.6-1.6 5.2-1.6 8-.4z" fill="var(--i2,#fff)"/>'),
+  trash: svg('<path d="M6.5 7.5 7.4 20h9.2l.9-12.5" fill="var(--i2,#fff)"/><path d="M4 7.5h16M9.5 7.5V4.5h5v3M10 11v5.5M14 11v5.5"/>'),
+  open: svg('<path d="M9 6l6 6-6 6"/>'),
 };

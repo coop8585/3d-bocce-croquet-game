@@ -19,7 +19,7 @@ const NAMES = ['Ann', 'Bob', 'Cap', 'Brad'], LOOK = ['polo', 'shades', 'cap', 'b
 /**
  * One phone in a match of four (Teams in Coop's backyard unless more says otherwise). seat: the seat its player holds.
  * bots: the seats a bot plays as the match stands. more: { mode, court, card }; card: the round card stays up until the
- * test closes it (without it no card shows, as when the screen has something else on it).
+ * test closes it (without it no card shows, as when the screen has something else on it). onResult: told who won.
  * Returns the game, the moves it handed over to be sent, a way to run its clock until something is true, and what the
  * screen was asked to show: seen.cards (round cards), seen.clips (the win video), seen.banners, seen.scores, seen.pops,
  * and seen.down ('clip' or 'banner' each time one was taken off the screen).
@@ -39,7 +39,7 @@ function phone(seat, bots, more = {}) {
   const sent = [];
   let seed = 7; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // the bots' small errors, the same every run
   const game = createCroquet({ stage, hud, players: NAMES.map((name, i) => ({ name, look: LOOK[i] })), onExit: noop,
-    net: { mine: [seat], send: ev => sent.push(ev) }, court: more.court || '', mode: more.mode || 'teams', bots, rng });
+    net: { mine: [seat], send: ev => sent.push(ev) }, court: more.court || '', mode: more.mode || 'teams', bots, rng, onResult: more.onResult });
   /** Run the clock in small steps until ok() holds; false if it never does within that many seconds. */
   const until = (ok, seconds = 60) => { for (let t = 0; t < seconds; t += 0.05) { if (ok()) return true; game.tick(0.05); } return ok(); };
   return { game, sent, until, seen };
@@ -192,6 +192,28 @@ test('a round the bots finish on this phone shows the card too, and no bot plays
   assert.equal(game.summary, true); assert.equal(sent.length, n);
   seen.cards[0].onDone();
   assert.ok(until(() => game.phase === 'aim', 10), `stuck in "${game.phase}"`);
+});
+test('the shell is told who won once a match, and again after a rematch from either phone', () => {
+  const results = [], { game, until, seen } = phone(0, [1, 2], { onResult: r => results.push(r) });
+  assert.ok(until(() => game.phase === 'aim', 10));
+  assert.equal(results.length, 0);
+  const won = copy(game.snapshot()); won.s.phase = 'over'; won.s.winner = [0, 2]; won.s.turns = 31; won.s.strokesPlayed = 80; won.s.players[0].next = 3;
+  game.remote([jump(won)]);
+  assert.ok(until(() => game.phase === 'over', 10));
+  assert.equal(results.length, 1, 'told before the clip ends');
+  assert.deepEqual(results[0], { game: 'croquet', mode: 'teams', winners: [0, 2], names: ['Ann', 'Cap (bot)'], wickets: [3, 0, 0, 0], key: '31-80' });
+  seen.clips[0].onDone();   // the clip ends and the result goes up: the same win, not told twice
+  assert.equal(seen.banners.length, 1); assert.equal(results.length, 1);
+  seen.banners[0].actions.find(a => a.label === 'Rematch').onClick();
+  assert.ok(until(() => game.phase === 'aim' && game.state.winner === null, 10));
+  game.remote([jump(won)]);   // the rematch ends on the very same count
+  assert.ok(until(() => game.phase === 'over', 10)); assert.equal(results.length, 2);
+  game.remote([{ t: 'rematch' }]);   // a rematch from another phone
+  assert.ok(until(() => game.phase === 'aim' && game.state.winner === null, 10));
+  const lost = copy(won); lost.s.winner = [1, 3];
+  game.remote([jump(lost)]);
+  assert.ok(until(() => game.phase === 'over', 10)); assert.equal(results.length, 3);
+  assert.deepEqual(results[2].winners, [1, 3]); assert.deepEqual(results[2].names, ['Bob (bot)', 'Brad']);
 });
 test('the win: the video once, then the result; after a rematch, started here or on another phone, the next win shows it again', () => {
   const { game, sent, until, seen } = phone(0, [1, 2]);

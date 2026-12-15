@@ -91,6 +91,20 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - A phone in a croquet match that hears `left` for its own seat answers with `back` (its player left and came straight back before the room had heard the `left`).
 - `room.mjs` must import `webcrypto` from `node:crypto`, and CI must use netlify-cli@26, the same version as the laptop.
 
+## Menus
+- The home screen is a bright menu shell over the live 3D yard (`ui/shell.js`, `ui/menu.css`): a top bar (your name and player, the Settings gear) and five fixed tabs. The in-match HUD stays dark.
+- **Locked, do not re-open:** no coins or gems, no loot bags or timers, no stat upgrades, no prices or purchase buttons, no matchmaking with strangers, no made-up players or numbers. Nothing in a menu changes how a ball rolls.
+- The tabs (one file each in `ui/`, listed in `ui/screens.js` with the shared parts; styles in `ui/screens.css`):
+  - **Shop** (`shop.js`): nothing is for sale. The Clubhouse is "coming later", friends you invite always play free, and a button to Equipment.
+  - **Equipment** (`equipment.js`): looks only. Mallet shaft and band colours and a bocce ball pattern, from the fixed lists in `lib/profile.js`. The mallet colours show on the figure in the yard and on this phone's own mallet in a croquet match (`tintMallet` in `sims/common/kit.js`); other phones never see them. The bocce pattern is drawn on the balls of this phone's own side in a bocce match (`patternBall` in `sims/common/kit.js`), on this phone only. Croquet ball colours are the turn order and cannot be picked.
+  - **Play**: in `app.js`.
+  - **Leaders** (`leaders.js`): this phone's own record (played and won per game, wickets run, best run of wins, the last 10 results). Not a world ranking, and it says so. A match against bots alone (Practice, or a room nobody else joined) is not kept: `noteResult` in `app.js` needs two people in the match.
+  - **Social** (`social.js`): start a game and invite, join with a code, and the names of up to 12 people played online lately. No online status, gifts or clubs.
+  - **Settings** (`settings.js`, behind the gear): name and player, vibrate on your turn, reduce motion, how to play, the licences link, credits and version, and clearing the saved data.
+- All of it is one versioned record on this phone, `sf.profile` (`{ v: 1, gear, settings, stats, results, friends }`), behind `lib/profile.js`: pure functions plus `profileStore`, tested in `test/profile.test.js`. It never travels through a room. Clearing it leaves the name and player (`sf.setup`) and the seat in a room (`sf.room`).
+- A match tells the shell who won through `onResult`, passed from `begin()` in `app.js` and called once a match by each game at its match-over point. Presentation only: no rule and no match state depends on it. An online result carries an id (room code and the match's count) so a match replayed after a reload is counted once. On a shared phone the record is the first player's.
+- The Reduce motion setting (`setCalm` in `ui/dom.js`, `html.calm`) does what the phone's own reduced-motion setting does: `reduceMotion()` answers for both.
+
 ## Players and art
 - Players: Polo, Shades, Cap, Brad, JBock, Haus and Ari. Their looks are defined in `lib/figure.js` (`LOOKS`), with heights and builds checked by `test/players.test.js`.
   - Brad is 3 in shorter, pudgy, with a backwards navy cap.
@@ -128,6 +142,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- The bocce ball pattern on a real phone (how it reads at court distance), and that a match against bots alone stays out of the record (the rule was read in the code, not played through).
 - Croquet: the first-game guide on a real phone (whether the longer hint lines read well above the buttons on a small iPhone, and that a phone on its side, where the hint line is hidden, simply gets no hint tips).
 - The 3D view coming back on a real iPhone that dropped it under memory pressure. In the desktop preview a forced loss and restore drew the same picture again in both games.
 - The new home screen on a real iPhone: the 3D yard behind the menus (frame rate, heat, battery), the safe areas round the top bar and the tabs, and the sheet's scroll under a finger.
@@ -142,5 +157,9 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Croquet: the round card and Brad's lost turn in a Teams game with bots, on real phones.
 - Croquet: a send from a ball lying against the beach club's curb, under a real finger.
 - Croquet: side spin from a real finger's pull (the curl's feel, and whether 6° is enough dead zone for a normal pull). A synthetic mouse drag in the preview pane did not strike; the arrow keys and `stroke(power, aim, curl)` did.
+- Menus: the four tabs and Settings under a real finger on an iPhone (swatch size, scrolling under the tab bar, the switch).
+- Menus: recent friends after a real online match (the names come from the room at the start; checked only with a seeded record).
+- Menus: an online result counted once after a reload on a real phone (the id is tested in `test/profile.test.js`, not on the live server).
+- Menus: the vibration setting on an Android phone (iPhones do not let a web page vibrate).
 - Croquet: the four USCA rules (clear-through wickets, one bonus shot, off the lawn ends the turn, nothing before wicket 1) in a real match.
 - Ari, the junior figure: how his stance, his small mallet and his throw look on a real phone, and his card art (a stand-in for now).

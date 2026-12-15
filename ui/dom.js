@@ -15,7 +15,11 @@ export function icon(name, cls = 'ico') {
   const s = el('span', cls); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[name] || ''; return s;
 }
 export const radio = (b, on) => { b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(on)); return b; };
-export const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+let calm = false;
+/** The Reduce motion setting: on, motion is reduced whatever the phone says (html.calm is the same thing for the stylesheets). */
+export function setCalm(on) { calm = !!on; document.documentElement.classList.toggle('calm', calm); }
+/** Reduced motion: the phone asks for it, or the player did in Settings. */
+export const reduceMotion = () => calm || !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 /** Rebuild a container and keep the reader's place in it and the keyboard focus (the menus are redrawn on every choice). */
 export function keepPlace(box, render) {
   const y = box.scrollTop, items = 'button,input,summary,a[href]', at = [...box.querySelectorAll(items)].indexOf(/** @type {Element} */ (document.activeElement));

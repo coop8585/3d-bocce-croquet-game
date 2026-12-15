@@ -3,7 +3,7 @@
 import { THREE } from '../../lib/stage.js';
 import { Figure } from '../../lib/figure.js';
 import { ftIn, mph } from '../../lib/units.js';
-import { AimLine, ballMesh, stand, reach, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
+import { AimLine, ballMesh, patternBall, stand, reach, V3, clamp, lerp, ease, heading, headingOf, Clock, label } from '../common/kit.js';
 import * as rules from './rules.js';
 import { COURT, R, PALLINO_R, MASS, PALLINO_MASS, makeWorld as makeCourtWorld, throwBall, releasePoint, speedFor, angleFor, loftFor, forecast, pallinoValid } from './court.js';
 import * as shellYard from './scene.js';
@@ -46,7 +46,9 @@ export function poseThrower(f, { rp, d, yaw, o, pull }) {
 /**
  * net: null to play on this device, or { mine: [seat, ...], send(event) } when the other players are on their own phones.
  */
-export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '' }) {
+export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 4 : 2, onExit, net = null, court: courtId = '', onResult = null, pattern = null }) {
+  // pattern: { teams: [0 | 1, ...], id }: the pattern this phone's player picked, worn by their side's balls on this phone only (looks, never play)
+  const teamBall = team => { const b = ballMesh(R, TEAMS[team].hex); return pattern && pattern.teams.includes(team) ? patternBall(b, pattern.id, TEAMS[team].hex) : b; };
   // the court: its surface sets the ball physics (court.js) and its yard the scene
   const court = cleanCourt('bocce', courtId), place = courtOf('bocce', court), turf = court === 'turf';
   const { buildYard, MOOD, POST_X } = turf ? turfYard : shellYard;
@@ -75,7 +77,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
   const hideGuide = () => { aimLine.hide(); arc.count = 0; landRing.visible = restRing.visible = false; };
   const pallinoM = ballMesh(PALLINO_R, '#ffd23c'); pallinoM.visible = false; root.add(pallinoM);
   const inTag = label('IN', { size: 0.26 }); inTag.visible = false; root.add(inTag);
-  /** @type {{mesh: THREE.Mesh, body: any, team: number}[]} */ let balls = [];
+  /** @type {{mesh: THREE.Mesh, body: any, team: number}[]} */ let balls = [], told = '';
   let pallinoB = null;
   const figs = players.map(p => { const f = new Figure({ look: p.look }); f.root.visible = false; root.add(f.root); return f; });
   const dirNow = () => (m.end === 0 ? 1 : -1);
@@ -176,7 +178,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     aim = m.phase === 'ball' && pallinoB ? clamp(headingOf((pallinoB.x - rp.x) * d, (pallinoB.z - rp.z) * d), -AIM_MAX, AIM_MAX) : 0;
     // the ball waiting in the hand
     const isPal = m.phase === 'pallino';
-    held = isPal ? pallinoM : ballMesh(R, TEAMS[m.turn.team].hex);
+    held = isPal ? pallinoM : teamBall(m.turn.team);
     held.visible = true; if (!isPal) root.add(held);
     showThrower(); paint(); actions();
     behind(aim); glide(0.9);
@@ -265,6 +267,9 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     if (pallinoB) { watch(pallinoB, true); glide(0.9); }   // the head stays in view below the card
     if (over) {
       phase = 'over';
+      // tell the shell who won, once a match (it keeps this phone's own record; nothing in the match depends on it)
+      const key = `${m.frame}-${m.score.join('-')}`, side = m.players.filter(p => p.team === m.winner);
+      if (onResult && told !== key) { told = key; onResult({ game: 'bocce', mode: mode === 4 ? '2v2' : '1v1', winners: side.map(p => p.id), names: side.map(p => p.name), score: [...m.score], key }); }
       hud.summary({ ...card, sticky: true,
         actions: [{ label: 'Rematch', primary: true, onClick: () => { rematch(); if (net) net.send({ t: 'rematch' }); } }, { label: net ? 'Leave' : 'Change game', onClick: onExit }] });
       pump();   // a rematch may already be waiting from another phone
@@ -285,7 +290,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     behind(0); glide(2.4);
     clock.after(2.5, beginTurn);
   }
-  function rematch() { hud.summary(null); clock.clear(); queue.length = 0; playing = null; anim = null; if (held && held !== pallinoM) root.remove(held); held = null; clearBalls(); m = rules.newMatch({ mode, names: players.map(p => p.name) }); hud.log('New match'); behind(0); glide(1.2); clock.after(1.2, beginTurn); }
+  function rematch() { told = ''; hud.summary(null); clock.clear(); queue.length = 0; playing = null; anim = null; if (held && held !== pallinoM) root.remove(held); held = null; clearBalls(); m = rules.newMatch({ mode, names: players.map(p => p.name) }); hud.log('New match'); behind(0); glide(1.2); clock.after(1.2, beginTurn); }
 
   // ---- playing with people on other phones: every throw travels as its aim, its power and the lie it left ----
   const snap = () => ({ m: JSON.parse(JSON.stringify(m)), balls: balls.map(b => ({ x: b.body.x, z: b.body.z, team: b.team, out: !!b.body.out })), pallino: pallinoB ? { x: pallinoB.x, z: pallinoB.z } : null });
@@ -293,7 +298,7 @@ export function createBocce({ stage, hud, players, mode = players.length >= 4 ? 
     if (held && held !== pallinoM) root.remove(held);
     held = null; clearBalls(); m = JSON.parse(JSON.stringify(o.m));
     if (o.pallino) { pallinoB = world.add('pallino', o.pallino.x, o.pallino.z, PALLINO_R, PALLINO_MASS); pallinoB.entry = { mesh: pallinoM, body: pallinoB, team: -1, from: V3(), blend: 1 }; pallinoM.visible = true; }
-    o.balls.forEach((b, i) => { const me = ballMesh(R, TEAMS[b.team].hex); root.add(me); const body = world.add(`b${i}`, b.x, b.z, R, MASS); body.out = !!b.out; balls.push({ mesh: me, body, team: b.team, from: V3(), blend: 1 }); });
+    o.balls.forEach((b, i) => { const me = teamBall(b.team); root.add(me); const body = world.add(`b${i}`, b.x, b.z, R, MASS); body.out = !!b.out; balls.push({ mesh: me, body, team: b.team, from: V3(), blend: 1 }); });
     syncMeshes();
     if (m.inTeam !== null && balls.length && pallinoB) { const best = balls.slice().sort((a, b) => gap(a) - gap(b))[0]; inTag.visible = true; inTag.position.set(best.body.x, 0.36, best.body.z); inTag.userData.set('IN', TEAMS[best.team].hex, '#ffffff'); }
     stage.invalidate();

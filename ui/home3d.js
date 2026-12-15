@@ -6,7 +6,7 @@ import { Figure, LOOKS } from '../lib/figure.js';
 import { disposeTree } from '../lib/scenery.js';
 import { buildYard, MOOD } from '../sims/croquet/scene.js';
 import { LAWN, WICKETS, WICKET, STAKES, STAKE_R, COLORS, R } from '../sims/croquet/course.js';
-import { malletMesh, ballMesh, V3, clamp, lerp, ease } from '../sims/common/kit.js';
+import { malletMesh, tintMallet, ballMesh, V3, clamp, lerp, ease } from '../sims/common/kit.js';
 
 /** Where the character stands (lawn frame, metres) and which way they face (degrees; 180 looks back down the lawn at the camera). */
 export const SPOT = { x: 0.15, z: 4.6, yaw: 180 };
@@ -21,10 +21,10 @@ export function homeCamera(aspect = 0.5) {
 }
 
 /**
- * Put the home scene on the stage. look: the character shown. Returns { setLook(id), frame(), dispose() }.
- * still: no idle motion (prefers-reduced-motion).
+ * Put the home scene on the stage. look: the character shown. mallet: { shaft, bands }, the colours of their mallet.
+ * still: no idle motion (reduced motion). Returns { setLook(id), setMallet(colors), setStill(on), frame(), dispose() }.
  */
-export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
+export function createHomeScene(stage, { look = 'polo', still = false, mallet: malletColors = null } = {}) {
   const S = stage.scene, root = new THREE.Group(); root.name = 'home'; S.add(root);
   stage.controls.enabled = false;
   stage.setMood(MOOD);
@@ -56,7 +56,7 @@ export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
   }
   // a few balls at the character's feet
   [[-0.42, -0.5, 0], [-0.62, -0.38, 1], [0.5, -0.62, 3]].forEach(([dx, dz, c]) => { const b = ballMesh(R, COLORS[c].hex); b.position.set(SPOT.x + dx, R, SPOT.z + dz); own.add(b); });
-  const mallet = malletMesh(); own.add(mallet);
+  const mallet = malletMesh(); tintMallet(mallet, malletColors); own.add(mallet);
 
   /** @type {Figure|null} */ let fig = null;
   let t = 0, since = 1, disposed = false, lookNow = '', active = true;
@@ -98,8 +98,8 @@ export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
   setLook(look); frame();
   const onResize = () => { stage.resize(); frame(); }; window.addEventListener('resize', onResize);
   // the idle: a slow sway and breath, drawn about 30 times a second and only while the menus are on screen
-  const off = still ? () => {} : stage.onFrame(dt => {
-    if (disposed || !active || document.hidden) return;
+  const off = stage.onFrame(dt => {
+    if (disposed || still || !active || document.hidden) return;
     t += dt; since += dt; if (since < 1 / 30) return;
     since = 0; pose(); stage.invalidate(1);
   });
@@ -107,6 +107,10 @@ export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
     setLook, frame,
     /** The idle runs only while it can be seen (the Play screen): a screen of cards over it leaves the picture still, which spares the battery. */
     setActive(on) { active = !!on; },
+    /** The colours of the mallet in the character's hand: { shaft, bands }, or null for the stock one. */
+    setMallet(colors) { if (disposed) return; tintMallet(mallet, colors); stage.invalidate(2); },
+    /** Stop or start the idle sway (the Reduce motion setting). */
+    setStill(on) { still = !!on; },
     get look() { return lookNow; },
     dispose() {
       if (disposed) return; disposed = true;
