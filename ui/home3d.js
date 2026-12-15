@@ -59,7 +59,7 @@ export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
   const mallet = malletMesh(); own.add(mallet);
 
   /** @type {Figure|null} */ let fig = null;
-  let t = 0, since = 1, disposed = false, lookNow = '';
+  let t = 0, since = 1, disposed = false, lookNow = '', active = true;
   const camAt = V3();
   function pose() {
     if (!fig) return;
@@ -99,12 +99,14 @@ export function createHomeScene(stage, { look = 'polo', still = false } = {}) {
   const onResize = () => { stage.resize(); frame(); }; window.addEventListener('resize', onResize);
   // the idle: a slow sway and breath, drawn about 30 times a second and only while the menus are on screen
   const off = still ? () => {} : stage.onFrame(dt => {
-    if (disposed || document.hidden) return;
+    if (disposed || !active || document.hidden) return;
     t += dt; since += dt; if (since < 1 / 30) return;
     since = 0; pose(); stage.invalidate(1);
   });
   return {
     setLook, frame,
+    /** The idle runs only while it can be seen (the Play screen): a screen of cards over it leaves the picture still, which spares the battery. */
+    setActive(on) { active = !!on; },
     get look() { return lookNow; },
     dispose() {
       if (disposed) return; disposed = true;

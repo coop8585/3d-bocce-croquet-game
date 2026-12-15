@@ -245,7 +245,7 @@ function startPractice() {
 const shell = createShell({ top: $('#m-top'), view: $('#view'), tabs: $('#m-tabs'), sheet: $('#sheet') }, {
   profile: () => { const p = me(); return { name: p.name, sub: LOOKS[p.look].name, faceStyle: faceStyle(p.look) }; },
   onProfile: openProfile,
-  onShow() { notice = ''; },
+  onShow(id) { notice = ''; if (scene3d) scene3d.setActive(id === 'play'); },
   screens: (() => {
     const ctx = { get shell() { return shell; }, me, credits: creditsLine(), version: APP_VERSION, editProfile: openProfile,
       playFriends: () => { shell.show('play'); openSetup(); }, joinWithCode: () => { shell.show('play'); openJoin(); } };
