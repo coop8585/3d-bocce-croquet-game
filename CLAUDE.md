@@ -66,6 +66,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
   - Both lawns are 55 ft by 27 ft 6 in (half tournament size plus 10 percent: `SCALE` in `sims/croquet/course.js`).
   - The beach club has a 6 in concrete curb instead of a boundary: balls bank off it (`CURB` in `course.js`), and the aim dots show the bank once the power is set, for a send too. No ball is ever set down in the concrete: for a send from a ball lying against the curb the aim steps round (`placeAgainst` in `shots.js`).
   - Coop's backyard: a player playing as Brad loses his 3rd and 13th turns to what Cooper's dogs left (`dogMess` in `rules.js`). Turns are counted per player as they begin, so the shots a wicket or a hit earns never move the count. A bot playing as Brad loses them too. Online it travels as a `forfeit` event.
+  - First-game guide (`sims/croquet/coach.js`): five tips, each shown once on a phone, only on a shot its own player is making, never for a bot. Aim, power, the first wicket run and the first hit stand in the hint line above the buttons (the hit's follows the usual words); the turn passing is a pop card, held back while someone on the same phone is up next. A send and the mallet-head step keep their own hints. What was shown is kept in `localStorage` under `sf.coach.croquet`; with no storage (a private window, Node) the guide says nothing. It is presentation only: no match state, nothing sent to the room, no change to `CROQUET_VERSION`. `skipCoach()`, `resetCoach()` and `coachOn()` are there for a Settings switch; `window.__game.coach` shows `seen` and has `skip()`. `test/croquet-coach.test.js` holds it.
   - When every ball has had a turn (`round` in the match state) a card shows the standings and the plan of the lawn for 5 seconds (`sims/croquet/summary.js`, `roundEnd` in `game.js`). Nothing is played, by a person or a bot, until it closes.
 
 ## Online play
@@ -109,6 +110,7 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 - Keep the camera out of fences, houses, posts and trees: `CAMERA_BOX` and `CANOPY` in the croquet scene, `POST_X` in the bocce scene.
 
 ## Not verified yet
+- Croquet: the first-game guide on a real phone (whether the longer hint lines read well above the buttons on a small iPhone, and that a phone on its side, where the hint line is hidden, simply gets no hint tips).
 - The 3D view coming back on a real iPhone that dropped it under memory pressure. In the desktop preview a forced loss and restore drew the same picture again in both games.
 - Hold-to-loft under a real finger.
 - Four-phone 2 v 2 on the live server.
