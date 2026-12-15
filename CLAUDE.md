@@ -95,6 +95,10 @@ How to work here (branches, pull requests, what never goes in this public repo, 
 ## Media
 - `media/intro.mp4` is the home screen's hero loop and `media/trailer.mp4` plays when a croquet match is won. Both are 720p H.264, re-encoded from Matthew's 1080p HEVC originals with the portable ffmpeg at `C:\dev\tools\ffmpeg\node_modules\ffmpeg-static\ffmpeg.exe`.
 
+## Licences
+- `THIRD-PARTY-NOTICES.md` lists everything in the game that someone else made (three.js and OrbitControls, MIT; the Archivo typeface, SIL OFL 1.1, text in `fonts/OFL.txt`; the room server's Netlify packages, MIT). Players see the same list as `licenses.html`, a page that stands alone (its own styles, no scripts) and is copied into `dist` by the list in `scripts/static-files.mjs`.
+- Change both in the same pull request whenever `lib/vendor/`, `fonts/` or `dependencies` in `package.json` change, or someone else's sound, image or model is added. `test/licenses.test.js` holds it.
+
 ## Scenes and phone cost
 - **Bocce:** shell courts at golden hour, string lights, pergola, live scoreboard (`sims/bocce/scene.js`).
 - **Croquet:** Coop's backyard (`sims/croquet/scene.js`).

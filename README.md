@@ -75,4 +75,5 @@ npm run build; netlify deploy --prod --dir dist --no-build --functions netlify/f
 
 ## Third-party
 
-three.js (MIT), copyright three.js authors: `lib/vendor/THREE-LICENSE.txt`. Archivo typeface (SIL Open Font License 1.1).
+three.js (MIT), copyright three.js authors: `lib/vendor/THREE-LICENSE.txt`. Archivo typeface (SIL Open Font License 1.1): `fonts/OFL.txt`.
+The full list is `THIRD-PARTY-NOTICES.md`; players see it as `licenses.html`.
