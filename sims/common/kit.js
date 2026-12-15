@@ -46,14 +46,18 @@ export class AimLine {
   hide() { this.group.visible = false; }
 }
 
+/** How big a figure's stance is next to a full-size player's: a junior's is in proportion to them, everyone else's is 1. */
+export const reach = fig => (fig.junior ? fig.size : 1);
 /**
  * Stand a figure on the lawn. The stance is given in the figure's own frame (it faces +z, its left is +x, origin on the turf):
  *   pelvis [x, y, z], joints (degrees, see lib/figure.js), feet { L: [x, z, lift], R: [x, z, lift] } planted by leg IK,
  *   hands { L: [x, y, z], R: [x, y, z] } reached by arm IK (optional).
+ * Stances are written for a full-size player. A junior takes the same stance drawn to their size about the spot (x, z): every
+ * point of it, and the points the returned W() gives, are that much nearer the spot and the turf, so every joint bends the same.
  */
 export function stand(fig, { x, z, ground = 0, yaw = 0, pelvis, joints, feet, hands }) {
-  const c = Math.cos(yaw * D2R), s = Math.sin(yaw * D2R);
-  const W = p => V3(x + p[0] * c + p[2] * s, ground + p[1], z - p[0] * s + p[2] * c);
+  const c = Math.cos(yaw * D2R), s = Math.sin(yaw * D2R), k = reach(fig);
+  const W = p => V3(x + p[0] * c * k + p[2] * s * k, ground + p[1] * k, z - p[0] * s * k + p[2] * c * k);
   const root = W(pelvis);
   fig.setFK({ root: [root.x, pelvis[1], root.z], yaw, joints });
   fig.root.position.y = ground; fig.root.updateMatrixWorld(true);

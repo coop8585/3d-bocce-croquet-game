@@ -13,12 +13,14 @@ const HEAD_R = 0.036, ANKLE = 0.078;   // kit.js: the mallet head's radius, and 
 const THS = [0]; for (let t = topDeg(1); t <= 38; t += 2) THS.push(t);
 const figs = Object.fromEntries(LOOK_ORDER.map(id => [id, new Figure({ look: id })]));
 const mallet = malletMesh();
-/** The mallet head as a segment: its two faces. */
+/** The mallet head as a segment: its two faces (a junior's mallet is drawn to their size, head and all). */
 function head() {
   mallet.updateMatrixWorld(true);
-  const c = at(mallet), ax = V(0, 0, 1).applyQuaternion(mallet.getWorldQuaternion(new THREE.Quaternion()));
-  return { c, ax, a: c.clone().addScaledVector(ax, -HEAD_HALF), b: c.clone().addScaledVector(ax, HEAD_HALF) };
+  const c = at(mallet), ax = V(0, 0, 1).applyQuaternion(mallet.getWorldQuaternion(new THREE.Quaternion())), half = HEAD_HALF * mallet.scale.z;
+  return { c, ax, a: c.clone().addScaledVector(ax, -half), b: c.clone().addScaledVector(ax, half) };
 }
+/** How far up the ankle is planted: 0.078 m for a grown-up, in proportion for a junior. */
+const plant = f => ANKLE * (f.junior ? f.size : 1);
 /** Closest distance between segments pq and rs. */
 function segDist(p, q, r, s) {
   const d1 = q.clone().sub(p), d2 = s.clone().sub(r), w = p.clone().sub(r);
@@ -63,7 +65,7 @@ test('through the whole swing both hands stay on the shaft and both feet stay on
       const miss = at(f.j['wrist' + s]).distanceTo(r.grips[s]);
       assert.ok(miss < 0.02, `${id} th ${th.toFixed(1)}: ${s} hand ${(miss * 100).toFixed(1)} cm off its grip`);
       const ank = at(f.j['ankle' + s]);
-      assert.ok(Math.abs(ank.y - (r.origin.ground + ANKLE)) < 0.005, `${id} th ${th.toFixed(1)}: ${s} ankle at ${ank.y.toFixed(3)}`);
+      assert.ok(Math.abs(ank.y - (r.origin.ground + plant(f))) < 0.005, `${id} th ${th.toFixed(1)}: ${s} ankle at ${ank.y.toFixed(3)}`);
     }
     if (r.kind === 'putt') { // the lead (left) hand is above the trail hand on the shaft
       assert.ok(r.grips.L.distanceTo(r.tip) > r.grips.R.distanceTo(r.tip), `${id}: lead hand above trail hand`);
@@ -89,13 +91,49 @@ test('the putter stands beside the line, clear of the mallet head all the way th
         assert.ok(foot >= R + 0.03, `${id} th ${th.toFixed(1)}: ${s} foot ${(foot * 100).toFixed(1)} cm from the head`);
         assert.ok(shin >= R + 0.03, `${id} th ${th.toFixed(1)}: ${s} shin ${(shin * 100).toFixed(1)} cm from the head`);
       }
-      // backswing away from the target, follow-through toward it
-      const along = hd.c.clone().sub(V(sp.x, 0, sp.z)).dot(dir);
-      if (th < -1) assert.ok(along < -(R + HEAD_HALF), `${id} th ${th.toFixed(1)}: backswing goes back`);
-      if (th > 1) assert.ok(along > -(R + HEAD_HALF), `${id} th ${th.toFixed(1)}: follow-through goes on`);
+      // backswing away from the target, follow-through toward it (from where the middle of this mallet's head is at contact)
+      const along = hd.c.clone().sub(V(sp.x, 0, sp.z)).dot(dir), contact = -(R + HEAD_HALF * mallet.scale.z);
+      if (th < -1) assert.ok(along < contact, `${id} th ${th.toFixed(1)}: backswing goes back`);
+      if (th > 1) assert.ok(along > contact, `${id} th ${th.toFixed(1)}: follow-through goes on`);
       assert.equal(r.kind, 'putt');
     }
   }
+});
+
+test('a junior putts with a mallet their own size, and stands to the ball as a grown-up does for theirs', () => {
+  const kid = figs.ari, big = figs.polo, k = kid.size;
+  const bend = (f, a, b, c) => { const u = at(f.j[a]).sub(at(f.j[b])), w = at(f.j[c]).sub(at(f.j[b])); return Math.acos(u.dot(w) / u.length() / w.length()) * 180 / Math.PI; };
+  for (const sp of spots) for (const th of THS) {
+    const rb = poseStriker(big, mallet, { ...sp, th, amp: 1 });
+    assert.equal(mallet.scale.x, 1, 'a grown-up after a junior gets the full-size mallet back');
+    const knees = ['L', 'R'].map(s => bend(big, 'hip' + s, 'knee' + s, 'ankle' + s)), hips = at(big.j.torso).y, reach = rb.grips.L.distanceTo(rb.tip);
+    const rk = poseStriker(kid, mallet, { ...sp, th, amp: 1 });
+    assert.ok(Math.abs(mallet.scale.x - k) < 1e-9 && mallet.scale.y === mallet.scale.x && mallet.scale.z === mallet.scale.x, 'the junior mallet');
+    ['L', 'R'].forEach((s, i) => assert.ok(Math.abs(bend(kid, 'hip' + s, 'knee' + s, 'ankle' + s) - knees[i]) < 1, `th ${th.toFixed(1)}: ${s} knee ${bend(kid, 'hip' + s, 'knee' + s, 'ankle' + s).toFixed(0)} against ${knees[i].toFixed(0)}`));
+    assert.ok(Math.abs(at(kid.j.torso).y - hips * k) < 0.01, `th ${th.toFixed(1)}: hips at ${at(kid.j.torso).y.toFixed(2)}`);
+    assert.ok(Math.abs(rk.grips.L.distanceTo(rk.tip) - reach * k) < 1e-6, 'the hands hold the shaft at the same place for its length');
+    assert.ok(rk.grips.L.distanceTo(rk.tip) < 0.9 * k, 'the lead hand is on the shaft, not above it');
+  }
+  // the ball is full size for everyone: at contact the middle of the junior's mallet head is level with the middle of the ball
+  const r = poseStriker(kid, mallet, { ...spots[1], th: 0, amp: 0.7 });
+  assert.ok(Math.abs(r.tip.y - R) < 1e-6, `head at ${r.tip.y.toFixed(3)}`);
+  poseStriker(big, mallet, { ...spots[0], th: 0 });
+});
+
+test('a junior made to swing between the legs (the other stance) holds the small mallet too, its face on the ball', () => {
+  const kid = figs.ari;
+  for (const sp of spots) for (const th of THS) {
+    const r = poseStriker(kid, mallet, { ...sp, th, amp: 1, kind: 'centre' });
+    assert.equal(r.kind, 'centre');
+    for (const s of ['L', 'R']) {
+      assert.ok(at(kid.j['wrist' + s]).distanceTo(r.grips[s]) < 0.001, `th ${th.toFixed(1)}: ${s} hand ${(at(kid.j['wrist' + s]).distanceTo(r.grips[s]) * 1000).toFixed(1)} mm off its grip`);
+      assert.ok(Math.abs(at(kid.j['ankle' + s]).y - plant(kid)) < 0.001, `th ${th.toFixed(1)}: ${s} ankle`);
+    }
+    if (th !== 0) continue;
+    const u = heading(sp.aim), dir = V(u.x, 0, u.z), ball = V(sp.x, R, sp.z), back = ball.clone().addScaledVector(dir, -R), hd = head();
+    assert.ok(Math.min(hd.a.distanceTo(back), hd.b.distanceTo(back)) < 0.001, `aim ${sp.aim}: the face is ${(Math.min(hd.a.distanceTo(back), hd.b.distanceTo(back)) * 1000).toFixed(1)} mm from the back of the ball`);
+  }
+  poseStriker(figs.polo, mallet, { ...spots[0], th: 0 });
 });
 
 test("Brad's centre stroke is exactly the stroke drawn before the putt was added", () => {

@@ -3,7 +3,7 @@
 // set up a game (start a room, join one, practise against bots, or share one phone), the room lobby, the on-court HUD
 // (kept small so the 3D view fills the phone), the drawer for everything secondary, and the finger gestures.
 import { Stage } from './lib/stage.js';
-import { LOOKS, LOOK_ORDER } from './lib/figure.js';
+import { LOOKS, LOOK_ORDER, AUTO_LOOKS } from './lib/figure.js';
 import { api, RoomSession, Outbox, saveSeat, loadSeat, clearSeat, inviteLink } from './lib/net.js';
 import { createBocce, TEAMS } from './sims/bocce/game.js';
 import { createCroquet } from './sims/croquet/game.js';
@@ -26,7 +26,7 @@ const GAMES = {
 const DEFAULT_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4', 'Player 5', 'Player 6', 'Player 7', 'Player 8'];
 const TEAM_BALLS = [4, 6, 8];   // croquet Teams: how many balls a match can have
 const cleanName = (v, d) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 14) : d);
-const cleanLook = (v, i = 0) => (LOOKS[v] ? v : LOOK_ORDER[i % LOOK_ORDER.length]);
+const cleanLook = (v, i = 0) => (LOOKS[v] ? v : AUTO_LOOKS[i % AUTO_LOOKS.length]);
 
 // ---- what this phone remembers: who you are, the last game you picked, and the players for a shared-phone game ----
 const saved = store.get('sf.setup', {}) || {};
@@ -51,7 +51,7 @@ function localCount() {
   return sizes.includes(n) ? n : Number.isInteger(n) && n > sizes[sizes.length - 1] ? sizes[sizes.length - 1] : 2;
 }
 /** The bot in a seat nobody took: a character from the cast, named as one. */
-const botPlayer = seat => { const look = LOOK_ORDER[seat % LOOK_ORDER.length]; return { name: `${LOOKS[look].name} (bot)`, look }; };
+const botPlayer = seat => { const look = AUTO_LOOKS[seat % AUTO_LOOKS.length]; return { name: `${LOOKS[look].name} (bot)`, look }; };
 const save = () => store.set('sf.setup', setup);
 const me = () => ({ name: cleanName(setup.players[0].name, ''), look: setup.players[0].look });   // a blank name is filled in by the room: Player 1, Player 2, ...
 // The player's gear, settings, record and recent friends (lib/profile.js): one record on this phone, never sent to a room.
