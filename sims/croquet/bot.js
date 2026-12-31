@@ -21,7 +21,8 @@
 // With the sides set (the way back in Teams, a Race, doubles) its wickets still come first: it leaves its way for a ball
 // only to send it, and only when that ball is close (SEND_REACH).
 // With only the home stake left and a partner still running wickets, it holds off the stake and stays in the game
-// (holding): it sends opponents away, the nearest to home first, sends its partner on, and waits by its partner's wicket.
+// (holding): it sends opponents away, first the ball that a side near to going out is waiting on (standing, threat),
+// sends its partner on, and waits by its partner's wicket.
 // It reads the grade of Coop's backyard as a person reads a putt: a shot at its wicket or a stake is aimed off by however
 // far the slope carries the ball (aimThrough), and a lay-up is aimed and weighted to stop on its spot (layTo).
 import { SEQ, WICKETS, STAKES, WICKET, R, makeWorld, reach } from './course.js';
@@ -68,7 +69,7 @@ const FAR = SEQ.findIndex(t => t.type === 'stake' && t.post === 'turn'), HOME = 
 // Holding off the home stake (holding): it waits this far beside the spot its partner will line up on; where it waits
 // counts 0.3 a metre (a tenth of what a ball's own way to its wicket counts, so a send worth making comes first); going
 // out while its partner still has a wicket to run costs this much; and it goes round the stake by twice this, m.
-const WAIT_BESIDE = 0.5, WAIT_V = 0.3, GONE_EARLY = 150, ROUND_STAKE = 0.3;
+const WAIT_BESIDE = 0.5, WAIT_V = 0.3, GONE_EARLY = 150, ROUND_STAKE = 0.3, HUNT_ODDS = 0.5;
 
 /** A small repeatable random source (mulberry32): the same seed gives the same numbers, each in [0, 1). @param {number} seed */
 export function seeded(seed) {
@@ -126,13 +127,27 @@ function waitSpot(s, me, here) {
   if (!pg || !pg.dir) return here;
   return { x: pg.spot.x + (here.x < pg.spot.x ? -1 : 1) * WAIT_BESIDE, z: pg.spot.z };
 }
+/** What ball id still has to make, wickets and stakes together (1: only the home stake; 0: it is out). */
+const left = (s, id) => (s.players[id].finished ? 0 : SEQ.length - s.players[id].next);
 /**
- * How much it matters to set an opponent back, to a ball holding off the stake: more the nearer that ball is to home, and
- * half as much again when its own partner is out already (it is all that stands between its side and the win).
+ * Where ball oid's side stands against this ball's own, for a ball holding off the stake (Coop, 2026-12-31: whether to
+ * help its partner or to disrupt the other side "depends on where your teammate is at and each partner of the other
+ * team"). A side goes out when its slower ball does, so what a side still needs is what its slower ball has left.
+ * theirs: what oid's side still needs; ours: what this ball's partner still needs; waitedOn: oid is the ball its side is
+ * waiting on (the slower one). A partner not set yet (Teams) is a ball still on its way down: the whole way back to go.
  */
-function threat(s, oid) {
-  const m = partnerOf(s, oid);
-  return (0.5 + s.players[oid].next / HOME) * (m !== null && s.players[m].finished ? 1.5 : 1);
+function standing(s, me, oid) {
+  const m = partnerOf(s, oid), mate = partnerOf(s, me), unset = SEQ.length - FAR;
+  return { theirs: m === null ? Math.max(unset, left(s, oid)) : Math.max(left(s, oid), left(s, m)), ours: mate === null ? unset : left(s, mate), waitedOn: m !== null && left(s, oid) >= left(s, m) };
+}
+/**
+ * How much it matters to set an opponent back, to a ball holding off the stake: more the nearer that ball's side is to
+ * going out; in full for the ball its side is waiting on and half for the other (sent away, it loses little); and half
+ * as much again when that side is nearer to going out than its own (stopping them comes before helping its partner).
+ */
+function threat(s, me, oid) {
+  const { theirs, ours, waitedOn } = standing(s, me, oid);
+  return (1.5 - theirs / SEQ.length) * (waitedOn ? 1 : 0.5) * (theirs < ours ? 1.5 : 1);
 }
 /** Is ball o on the way from `from` to `to`: does going by it add no more than DETOUR, or DETOUR_SHARE of the trip? */
 function onWay(from, o, to) {
@@ -265,8 +280,11 @@ function holdShots(s, world, court, from, balls) {
   if (off > 0 && off < 1) shots.push(layTo(court, from, { x: from.x + (from.x - st.x) / off, z: from.z + (from.z - st.z) / off }));
   if (!balls) return shots;
   const sendable = o => { const og = goal(s, o.id); return !!og && (o.id === mate ? dist(o, og.spot) > SEND_NEAR : foe(s, me, o.id)); };
-  const near = world.balls.filter(o => o.id !== me && !s.hit.includes(o.id) && dist(from, o) <= HIT_RANGE && sendable(o))
-    .sort((p, q) => dist(from, p) - dist(from, q) || p.id - q.id).slice(0, HIT_MOST);
+  // the ball a side nearer to going out than its own is waiting on: it goes for that one from further off, as far as it
+  // still counts on hitting it about every other time (HUNT_ODDS: about 29 ft)
+  const hunted = o => { if (o.id === mate || !foe(s, me, o.id)) return false; const st = standing(s, me, o.id); return st.waitedOn && st.theirs < st.ours && hitOdds(dist(from, o)) >= HUNT_ODDS; };
+  const near = world.balls.filter(o => o.id !== me && !s.hit.includes(o.id) && sendable(o) && (dist(from, o) <= HIT_RANGE || hunted(o)))
+    .sort((p, q) => Number(hunted(q)) - Number(hunted(p)) || dist(from, p) - dist(from, q) || p.id - q.id).slice(0, HIT_MOST);
   for (const o of near) shots.push({ a: headingTo(from, o), p: pullFor(Math.max(0.1, dist(from, o) + HIT_PAST), court), ball: o.id });
   return shots;
 }
@@ -336,7 +354,8 @@ function bestPlain(s, world, court, from, option, quick = false) {
   const hold = holdOf(s, from);
   for (const shot of plainShots(s, world, court, from, !quick)) {
     const move = { by: s.turn, a: shot.a, p: shot.p, from }, t = tryMove(s, world, court, move, option);
-    const made = t.result.wickets > 0 || !!t.result.stake;
+    // (a ball that should stay in the game has made nothing by a shot that puts it out: that one is left to its score)
+    const made = (t.result.wickets > 0 || !!t.result.stake) && !(hold && t.c.players[s.turn].finished);
     if (bestMade && !made) continue;   // it cannot come first, so it is not worth scoring (the wicket shots are tried first)
     const score = !quick && t.c.phase === 'choose' && t.c.turn === s.turn ? hitWorth(s, world, court, shot, move, option, t) : worth(t, s.turn, hold);
     if (!best || (made && !bestMade) || (made === bestMade && score > best.score)) { best = { a: shot.a, p: shot.p, from, score, option }; bestMade = made; }
@@ -383,7 +402,7 @@ function bestSend(s, world, court, oid, kind, option) {
   const toward = og ? headingTo(o, og.spot) : 0, away = og ? headingTo(og.at, o) : 0, b0 = world.get(me);
   const lines = mate ? [toward, toward + 15, toward - 15] : kind === 'roll' && mine ? [headingTo(o, mine.spot), away, away + 45, away - 45] : [away, away + 90, away - 90];
   // a ball holding off the home stake weighs an opponent by how near home it is (threat)
-  const hold = b0 ? holdOf(s, b0) : null, weight = hold && hold.spot && !mate ? threat(s, oid) : 1;
+  const hold = b0 ? holdOf(s, b0) : null, weight = hold && hold.spot && !mate ? threat(s, me, oid) : 1;
   let best = null;
   for (const line of lines) {
     const scratch = copyOf(world, court), b = scratch.get(me), a = placeAgainst(scratch, b, scratch.get(oid), line), from = spotOf(b);

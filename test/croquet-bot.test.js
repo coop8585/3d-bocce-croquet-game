@@ -448,6 +448,40 @@ test('in Teams the leader holds off the stake while its partner is not set yet, 
   const { result } = playMove(s, w, botMove(s, w, 'turf', () => 0.5));
   assert.equal(result.stake, null); assert.equal(result.hit, null, 'it went for a ball that may be its partner'); assert.equal(s.players[0].finished, false);
 });
+// Coop, 2026-12-31: whether to help your partner or to disrupt the other side "depends on where your teammate is at and
+// each partner of the other team". A side goes out when its slower ball does, so that is the ball worth setting back.
+test('holding off the stake with two opponents in reach, a bot sends the one their side is waiting on, not the one nearer home', () => {
+  // Black (3 to make) and Yellow (7 to make) are partners, each 9 ft from Blue: Yellow is the ball they wait on
+  const { s, w } = blueHome({}, { black: { next: 13, x: -1.5, z: 5 }, yellow: { next: 9, x: 2.5, z: 5 } });
+  const m = botMove(s, w, 'turf', () => 0.5), { result } = playMove(s, w, m);
+  assert.equal(result.hit, 3, 'it went for Black, or for neither');
+  const before = gap(w.get(3), frontOf(9)), send = botMove(s, w, 'turf', () => 0.5);
+  assert.equal(send.k, 'foot'); assert.equal(send.o, 3);
+  playMove(s, w, send);
+  assert.ok(gap(w.get(3), frontOf(9)) > before + 3, 'Yellow was not sent away from its wicket');
+});
+test('holding off the stake, a bot goes further for the ball a side ahead of its own is waiting on, and not when that side is behind', () => {
+  // Yellow lies 24 ft from Blue, beyond the 20 ft it goes for a ball otherwise
+  const lie = { x: -2, z: 10 };
+  assert.ok(gap({ x: 0.5, z: 3 }, lie) > 6 && hitOdds(gap({ x: 0.5, z: 3 }, lie)) >= 0.5);
+  // ahead: Black (far up the lawn) has only the stake left and Yellow 3 to make, against 7 for Blue's partner Red
+  const ahead = blueHome({ next: 9, x: 3, z: 13.5 }, { black: { next: HOME, x: 3.5, z: 15 }, yellow: { next: 13, ...lie } });
+  assert.equal(playMove(ahead.s, ahead.w, botMove(ahead.s, ahead.w, 'turf', () => 0.5)).result.hit, 3, 'it did not go for Yellow');
+  // behind: Yellow has 7 to make, against 3 for Red. It turns to its partner instead (here, to send it on)
+  const behind = blueHome({ next: 13, x: 3, z: 6 }, { black: { next: HOME, x: 3.5, z: 15 }, yellow: { next: 9, ...lie } });
+  assert.notEqual(playMove(behind.s, behind.w, botMove(behind.s, behind.w, 'turf', () => 0.5)).result.hit, 3, 'it went 24 ft for a ball of a side that is behind');
+});
+// Found 2026-12-31 in an all-bot game of eight at the beach club: Blue, holding by the home stake, laid up toward its
+// partner's wicket, and the ball glanced off the wicket in front of it and back into the stake. A shot that reaches a
+// stake used to come before any that does not, whatever it scored, so that was the shot it took, and it went out.
+test('holding off the stake, a bot does not take a shot that glances back into the home stake', () => {
+  for (const at of [{ x: -0.058, z: 1.717 }, { x: 0.058, z: 1.717 }, { x: -0.3, z: 1.6 }, { x: 0.25, z: 1.75 }]) {
+    const { s, w } = blueHome({ next: 12, x: -4.03, z: 16.55 }), b = w.get(0);
+    b.x = at.x; b.z = at.z;
+    const { result } = playMove(s, w, botMove(s, w, 'turf', () => 0.5));
+    assert.equal(result.stake, null, `from ${at.x}, ${at.z}: it hit the home stake`); assert.equal(s.players[0].finished, false);
+  }
+});
 test('in all-bot Teams games a ball seldom goes out while its partner still has a wicket to run', () => {
   let first = 0, early = 0;
   for (const court of ['yard', 'turf']) for (const count of [4, 6, 8]) {
