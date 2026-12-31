@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeWorld, LAWN, R, WICKETS, STAKES, SEQ } from '../sims/croquet/course.js';
 import { newMatch, partnerOf } from '../sims/croquet/rules.js';
 import { enter, playMove } from '../sims/croquet/shots.js';
-import { seeded, botMove, swingError, hitOdds, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS } from '../sims/croquet/bot.js';
+import { seeded, botMove, swingError, hitOdds, layTo, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS } from '../sims/croquet/bot.js';
 
 // a whole game with a bot on every ball
 function run({ count, mode, court, seed, cap }) {
@@ -339,6 +339,31 @@ test('in the backyard a bot allows for the slope when it shoots at a stake', () 
   }
   assert.ok(n > 20, `${n} spots`);
   assert.deepEqual(missed, []);
+});
+// A lay-up reads the slope as well (2026-12-31, Coop: a bot lay up for wicket 12 over and over). It was struck straight at
+// the spot with the pull for that far on the level, and in the backyard stopped 2 ft from it on average (up to 5 ft).
+test('in the backyard a bot allows for the slope when it lays up: with no line to its wicket, a perfect swing stops in front of it', () => {
+  const wide = []; let n = 0;
+  for (let k = 1; k < SEQ.length; k++) {
+    if (SEQ[k].type !== 'wicket') continue;
+    const front = frontOf(k);
+    for (const [dx, dz] of [[-3, 0.6], [3, 0.6], [-4, -0.5], [4, -0.5], [-2.5, 3], [2.5, 3]]) {
+      const at = { x: front.x + dx, z: front.z - SEQ[k].dir * dz };   // off to the side of the wicket, too far round to shoot at it
+      if (!onLawn(at) || !clearLine(at, front)) continue;
+      const { s, w } = alone('yard', k, at); n++;
+      const { result } = playMove(s, w, botMove(s, w, 'yard', () => 0.5)), off = gap(w.get(0), front);
+      if (result.wickets === 0 && off > 0.15) wide.push(`for SEQ ${k} from ${dx}, ${dz}: ${(off / 0.3048).toFixed(1)} ft off`);
+    }
+  }
+  assert.ok(n > 20, `${n} lay-ups`);
+  assert.deepEqual(wide, []);
+});
+test('on the level turf a lay-up is still struck straight at its spot', () => {
+  for (let k = 1; k < SEQ.length; k++) {
+    if (SEQ[k].type !== 'wicket') continue;
+    const front = frontOf(k), at = { x: front.x + (front.x > 0 ? -3 : 3), z: front.z - SEQ[k].dir * 0.6 };
+    assert.equal(layTo('turf', at, front).a, Math.atan2(front.x - at.x, front.z - at.z) / D2R, `SEQ ${k}`);
+  }
 });
 test('on the level turf a bot still aims dead straight at its wicket', () => {
   for (const [k, wk, at, label] of wicketSpots()) {

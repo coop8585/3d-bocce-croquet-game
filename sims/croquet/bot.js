@@ -21,7 +21,7 @@
 // With the sides set (the way back in Teams, a Race, doubles) its wickets still come first: it leaves its way for a ball
 // only to send it, and only when that ball is close (SEND_REACH).
 // It reads the grade of Coop's backyard as a person reads a putt: a shot at its wicket or a stake is aimed off by however
-// far the slope carries the ball (aimThrough).
+// far the slope carries the ball (aimThrough), and a lay-up is aimed and weighted to stop on its spot (layTo).
 import { SEQ, WICKETS, STAKES, WICKET, R, makeWorld, reach } from './course.js';
 import { partnerOf, chooseAfterHit } from './rules.js';
 import { enter, launch, placeAgainst, placeMalletHead, playMove } from './shots.js';
@@ -124,6 +124,30 @@ export function aimThrough(court, from, to, p) {
   return a;
 }
 
+const LAY_TRIES = 4, LAY_WITHIN = 0.03;   // it reads the slope for a lay-up up to 4 times, until the ball stops within 3 cm of the spot
+/**
+ * The aim and pull that roll a ball struck from `from` to a stop on the spot `to` (a lay-up: where it wants to lie for its
+ * wicket). On the level that is straight at it with the pull for that far. On a slope the ball bends downhill and runs
+ * long or short, so it tries the shot on the bare lawn (no wires, stakes or other balls), turns its aim by however far off
+ * line the ball stopped and lengthens or shortens the pull by how far it went, a few times over. On the level the first
+ * try stops on the spot and nothing changes.
+ * @param {string} court @param {Spot} from @param {Spot} to @returns {Shot}
+ */
+export function layTo(court, from, to) {
+  const d = Math.max(0.1, dist(from, to)), line = headingTo(from, to);
+  let a = line, roll = d, p = pullFor(roll, court);
+  for (let i = 0; i < LAY_TRIES; i++) {
+    const w = makeWorld(court); w.posts = []; w.add(0, from.x, from.z, R, 1);
+    launch(w, { by: 0, a, p, from });
+    while (w.moving && w.time < 30) w.step();
+    const b = w.get(0), went = dist(from, b);
+    if (dist(b, to) < LAY_WITHIN || went < 0.01) break;
+    let off = headingTo(from, b) - line; off -= 360 * Math.round(off / 360);
+    a -= off; roll = clamp(roll * d / went, 0.05, 60); p = pullFor(roll, court);
+  }
+  return { a, p };
+}
+
 /** What ball id is going for: the wicket or stake itself (at), and the spot it wants to lie on for it (a stake: the stake). */
 function goal(s, id) {
   const t = SEQ[s.players[id].next]; if (!t) return null;
@@ -153,8 +177,9 @@ function plainShots(s, world, court, from, balls = true) {
     const room = (GAP * Math.cos(angle * D2R) - 2 * R) / 2;   // the play each side of the ball as it goes through
     if (ahead > R && angle <= MAX_ANGLE && room / (d * Math.tan(PLAN_AIM_ERR * D2R)) >= MIN_CHANCE) for (const e of PAST) shots.push(through(g.at, e));
     else {   // no shot at the wicket from here: go and lie in front of it (or just to the side, if the wicket is in the way)
-      const side = from.x < g.at.x ? -1 : 1;
-      shots.push(at(g.spot, 0), at(g.spot, -0.12 * dist(from, g.spot)), at({ x: g.spot.x + side * 0.6, z: g.spot.z }, 0));
+      // each read for the slope (layTo): on the spot, an eighth short of it, and beside it
+      const side = from.x < g.at.x ? -1 : 1, short = { x: from.x + 0.88 * (g.spot.x - from.x), z: from.z + 0.88 * (g.spot.z - from.z) };
+      shots.push(layTo(court, from, g.spot), layTo(court, from, short), layTo(court, from, { x: g.spot.x + side * 0.6, z: g.spot.z }));
     }
   }
   // a ball it has not used this turn is worth hitting, once its own ball is in the game (through wicket 1).
