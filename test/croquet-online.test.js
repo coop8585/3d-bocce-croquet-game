@@ -353,6 +353,26 @@ test('each ball once a turn: a second ball gives the choice too, and the phone s
   assert.match(sent[2].line, /Hit [^:·]+ again: already hit this turn, no extra shot/);
   assert.equal(sent[2].after.s.turn, 1); assert.deepEqual(sent[2].after.s.hit, []);
 });
+test('each ball once a turn: hit a ball, take the mallet head, hit a second ball: the second gives the choice too', () => {
+  // Coop's own steps (2026-12-31), which gave nothing under one hit a turn. On both lawns.
+  for (const court of ['', 'turf']) {
+    const { game, sent, until } = phone(0, [1, 2, 3], { court });
+    assert.ok(until(() => game.phase === 'aim', 10));
+    for (const q of game.state.players) q.next = 1;   // every ball through wicket 1, so a hit earns the choice
+    game.put(0, 2, 5); game.put(1, 2, 5.6); game.put(2, -3, 9); game.put(3, -3, 2);
+    game.stroke(0.35, 0);   // into Red, 2 ft up the lawn
+    assert.ok(until(() => game.phase === 'choose', 30), `stuck in "${game.phase}"`);
+    game.choose('mallet'); assert.ok(until(() => game.phase === 'aim', 10));
+    game.place(90);   // a mallet head from Red, to its side
+    const b = game.world().get(0); game.put(2, b.x + 0.6, b.z);   // Black 2 ft further out that side
+    game.stroke(court ? 0.4 : 0.6, 90);
+    assert.ok(until(() => sent.length >= 2 && game.phase === 'choose', 30), `no choice after the second ball; in "${game.phase}"`);
+    assert.match(sent[1].line, /Hit [^:\u00b7]+: send them, set up, or play it here/);
+    assert.deepEqual(game.state.hit, [1, 2]); assert.equal(game.state.turn, 0);
+    game.choose('lie'); assert.ok(until(() => game.phase === 'aim', 10));   // and the shot it earns is there to play
+    assert.equal(game.state.turn, 0); assert.equal(game.state.strokes, 1);
+  }
+});
 test('the far stake: the ball is set down just to its left for the shot home, and the phone says so', () => {
   const { game, sent, until } = phone(0, [1, 2, 3], { court: 'turf' });
   assert.ok(until(() => game.phase === 'aim', 10));
