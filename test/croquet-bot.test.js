@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeWorld, LAWN, R, WICKETS, STAKES, SEQ } from '../sims/croquet/course.js';
 import { newMatch, partnerOf } from '../sims/croquet/rules.js';
 import { enter, playMove } from '../sims/croquet/shots.js';
-import { seeded, botMove, swingError, hitOdds, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS, OLD_SWING } from '../sims/croquet/bot.js';
+import { seeded, botMove, swingError, hitOdds, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS } from '../sims/croquet/bot.js';
 
 // a whole game with a bot on every ball
 function run({ count, mode, court, seed, cap }) {
@@ -26,8 +26,8 @@ test('the swing in use has no error: whatever the draw, a bot swings the shot it
   for (let i = 0; i < 2000; i++) { const e = swingError(rng); assert.ok(Object.is(e.a, 0) && Object.is(e.p, 0) && Object.is(e.s, 0)); }
 });
 // its shape, for the day it comes back: tried on the swing the bots had until then
-test('the swing error, when it is on: bell-shaped, mostly small, the odd mishit, and none at all from a draw of one half', () => {
-  const W = OLD_SWING;
+test('the swing error, when it is on: bell-shaped, mostly small, the odd mishit, and none at all from a draw of one half', async () => {
+  const { OLD_SWING: W } = await import('../sims/croquet/bot.js');
   assert.deepEqual(swingError(() => 0.5, W), { a: 0, p: 0, s: 0 });
   const rng = seeded(9), xs = Array.from({ length: 4000 }, () => swingError(rng, W));
   const inside = f => xs.filter(f).length / xs.length;
