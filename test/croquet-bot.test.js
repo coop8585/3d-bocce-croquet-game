@@ -28,33 +28,34 @@ test('the swing error: bell-shaped, mostly small, the odd mishit, and none at al
   const far = inside(e => Math.abs(e.a) > AIM_ERR);   // only a mishit reaches past the spread
   assert.ok(far > 0.01 && far < MISHIT_ODDS, `past the spread ${far}`);
 });
-// The accuracy the bots lost on purpose (2026-12-13): the wickets, stakes and hits a bot sets out to make with a perfect
-// swing, made with its real swing, against the same shots with the old flat +/-1.2 deg, +/-0.06 swing and the same draws.
-test('bots are about 10 percent less accurate than the old swing, on both courts together', () => {
+// How sure a bot's swing is (2026-12-31, Coop: take the error out of the bots or make them better): of the wickets, stakes
+// and hits a bot sets out to make (the ones a perfect swing makes), the share its real swing makes. About 95 in 100.
+// The swing before (three times as wide) read 0.82 here, the flat +/-1.2 deg, +/-0.06 swing the bots first had 0.89,
+// and no error at all reads 1.
+test('bots make about 95 in 100 of the wickets, stakes and hits they set out to make, on both courts together', () => {
   const copy = (w, court) => { const c = makeWorld(court); for (const b of w.balls) c.add(b.id, b.x, b.z, b.r, b.m); return c; };
-  const OLD = rng => ({ a: (rng() * 2 - 1) * 1.2, p: (rng() * 2 - 1) * 0.06, s: 0 });
-  const made = { old: 0, now: 0 }; let tries = 0;
-  // four games on each court: one game alone reads anywhere from 0.87 to 0.96 (main on 2026-12-16: 0.950 from the first
-  // of these, 0.917 over twelve), so a change to which shots the bot plans could tip it out of the band on its own
+  let made = 0, tries = 0;
+  // four games on each court: one game alone reads anywhere from 0.87 to 0.99, so a change to which shots the bot plans
+  // could tip one game out of the band on its own (twelve games a court read 0.938 to 0.945 from three sets of seeds)
   for (const nth of [0, 1, 2, 3]) for (const court of ['yard', 'turf']) {
     const s = newMatch({ count: 6, mode: 'teams' }), w = makeWorld(court), rng = seeded(101 + nth * 977);
     for (let n = 0; n < 70 && s.phase !== 'over'; n++) {
       const c = structuredClone(s), cw = copy(w, court), m0 = botMove(c, cw, court, () => 0.5);
       if (!m0.k) {
         const P = playMove(structuredClone(c), copy(cw, court), m0).result, kind = P.hit !== null ? 'hit' : P.wickets ? 'wicket' : P.stake ? 'stake' : null;
-        if (kind) for (let k = 1; k <= 8; k++) for (const [key, model] of /** @type {const} */ ([['old', OLD], ['now', swingError]])) {
-          const e = model(seeded(k * 7919 + n)), m = { ...m0, a: m0.a + e.a, p: Math.min(1, Math.max(0.04, m0.p + e.p)), ...(e.s ? { s: Math.max(-1, Math.min(1, e.s)) } : {}) };
+        if (kind) for (let k = 1; k <= 8; k++) {
+          const e = swingError(seeded(k * 7919 + n)), m = { ...m0, a: m0.a + e.a, p: Math.min(1, Math.max(0.04, m0.p + e.p)), ...(e.s ? { s: Math.max(-1, Math.min(1, e.s)) } : {}) };
           const E = playMove(structuredClone(c), copy(cw, court), m).result;
-          made[key] += (kind === 'hit' ? E.hit === P.hit : kind === 'wicket' ? E.wickets >= P.wickets : E.stake === P.stake) ? 1 : 0;
-          if (key === 'old') tries += 1;
+          made += (kind === 'hit' ? E.hit === P.hit : kind === 'wicket' ? E.wickets >= P.wickets : E.stake === P.stake) ? 1 : 0;
+          tries += 1;
         }
       }
       playMove(s, w, botMove(s, w, court, rng));
     }
   }
-  const ratio = made.now / made.old;
+  const share = made / tries;
   assert.ok(tries > 400, `${tries} tries`);
-  assert.ok(ratio > 0.85 && ratio < 0.95, `accuracy now ${(made.now / tries).toFixed(3)} against ${(made.old / tries).toFixed(3)}: ratio ${ratio.toFixed(3)}`);
+  assert.ok(share > 0.91 && share < 0.97, `bots made ${made} of ${tries}: ${share.toFixed(3)}`);
 });
 for (const court of ['yard', 'turf']) {
   test(`a bot alone runs the whole course on ${court}`, () => {

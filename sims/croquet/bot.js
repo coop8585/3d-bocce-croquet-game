@@ -32,17 +32,17 @@ import { enter, launch, placeAgainst, placeMalletHead, playMove } from './shots.
 
 // The error on a bot's swing (swingError). AIM_ERR: degrees, POWER_ERR: share of a full pull, SPIN_ERR: side spin. Each
 // is the spread of a bell-shaped error (the mean of three uniform draws, so most swings are close and few are far), and one
-// swing in MISHIT_ODDS is a mishit with MISHIT times the spread. Tuned 2026-12-13 so bots make 10 percent fewer of the
-// wickets, stakes and hits they set out to make than with the old flat +/-1.2 deg, +/-0.06 swing, on the same lawns and
-// the same random draws: 88.9 percent of them before, 80.3 after, -9.6 percent (494 shots from 600 lawn positions in
-// all-bot Teams games, 8 draws each). The long, quick turf magnifies an error more than the grass does (-12 percent
-// there, -7 in the yard). test/croquet-bot.test.js holds it between -5 and -15 percent.
-// Aim and pull widened by a fifth on 2026-12-19 (2.9 deg and 0.115 before), when bots on the way down in Teams stopped
-// going after balls out of their way (alone): the shots they set out to make got easier, so the same swing read only
-// -4.3 percent (0.957 in the test); this brings it back to -10 (0.900), and all-bot games back near the length they had.
-export const AIM_ERR = 3.48, POWER_ERR = 0.138, SPIN_ERR = 0.15, MISHIT_ODDS = 0.08, MISHIT = 2.5;
-// What the bot believes its aim is good for when it decides whether to shoot at a wicket (the old swing, so it still takes
-// on the wickets it used to and misses a few more of them).
+// swing in MISHIT_ODDS is a mishit with MISHIT times the spread.
+// A third as wide since 2026-12-31 (Coop: take the error out of the bots or make them better; 3.48 deg, 0.138 and 0.15
+// before). In 48 all-bot games (24 Teams, 16 Race of 2 or 3, 8 doubles, both lawns, the same draws) bots now make 95 in
+// 100 of the wickets, stakes and hits they set out to make, against 82: a wicket or stake from under 4 ft 97 against 86,
+// a ball 8 to 14 ft off 90 against 61. A ball gets round in about 9 turns, against 15. With no error at all it would be
+// 100 in 100 from any distance and about 7 turns. test/croquet-bot.test.js holds the share between 0.91 and 0.97.
+// Before that the swing had been made wider on purpose: on 2026-12-13, so bots made 10 percent fewer than with the flat
+// +/-1.2 deg, +/-0.06 swing they first had, and by a fifth more on 2026-12-19 when their shots got easier.
+export const AIM_ERR = 1.16, POWER_ERR = 0.046, SPIN_ERR = 0.05, MISHIT_ODDS = 0.08, MISHIT = 2.5;
+// What the bot believes its aim is good for when it decides whether to shoot at a wicket and how sure it is of a ball
+// (the flat +/-1.2 deg swing it first had, so it takes on the shots it always has; its real swing is now a little better).
 const PLAN_AIM_ERR = 1.2;
 
 const APPROACH = 0.9;            // a ball lines up for a wicket this far in front of it, m
