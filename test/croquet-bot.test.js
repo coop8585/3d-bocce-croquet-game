@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeWorld, LAWN, R, WICKETS, STAKES, SEQ } from '../sims/croquet/course.js';
 import { newMatch, partnerOf } from '../sims/croquet/rules.js';
 import { enter, playMove } from '../sims/croquet/shots.js';
-import { seeded, botMove, swingError, hitOdds, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS } from '../sims/croquet/bot.js';
+import { seeded, botMove, swingError, hitOdds, AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT, MISHIT_ODDS, OLD_SWING } from '../sims/croquet/bot.js';
 
 // a whole game with a bot on every ball
 function run({ count, mode, court, seed, cap }) {
@@ -19,32 +19,39 @@ test('seeded gives the same numbers for the same seed, each in [0, 1)', () => {
   assert.deepEqual(xs, Array.from({ length: 200 }, () => b()));
   assert.ok(xs.every(x => x >= 0 && x < 1)); assert.notEqual(xs[0], c());
 });
-test('the swing error: bell-shaped, mostly small, the odd mishit, and none at all from a draw of one half', () => {
-  assert.deepEqual(swingError(() => 0.5), { a: 0, p: 0, s: 0 });
-  const rng = seeded(9), xs = Array.from({ length: 4000 }, () => swingError(rng));
-  const inside = f => xs.filter(f).length / xs.length;
-  assert.ok(xs.every(e => Math.abs(e.a) <= AIM_ERR * MISHIT && Math.abs(e.p) <= POWER_ERR * MISHIT && Math.abs(e.s) <= SPIN_ERR * MISHIT));
-  assert.ok(inside(e => Math.abs(e.a) <= AIM_ERR / 2) > 0.6, 'most swings within half the spread');
-  const far = inside(e => Math.abs(e.a) > AIM_ERR);   // only a mishit reaches past the spread
-  assert.ok(far > 0.01 && far < MISHIT_ODDS, `past the spread ${far}`);
+// The swing error is off (2026-12-31, Coop: "take the error out altogether until we get the gameplay right").
+test('the swing in use has no error: whatever the draw, a bot swings the shot it picked', () => {
+  assert.deepEqual([AIM_ERR, POWER_ERR, SPIN_ERR, MISHIT_ODDS], [0, 0, 0, 0]);
+  const rng = seeded(9);
+  for (let i = 0; i < 2000; i++) { const e = swingError(rng); assert.ok(Object.is(e.a, 0) && Object.is(e.p, 0) && Object.is(e.s, 0)); }
 });
-// How sure a bot's swing is (2026-12-31, Coop: take the error out of the bots or make them better): of the wickets, stakes
-// and hits a bot sets out to make (the ones a perfect swing makes), the share its real swing makes. About 95 in 100.
-// The swing before (three times as wide) read 0.82 here, the flat +/-1.2 deg, +/-0.06 swing the bots first had 0.89,
-// and no error at all reads 1.
-test('bots make about 95 in 100 of the wickets, stakes and hits they set out to make, on both courts together', () => {
+// its shape, for the day it comes back: tried on the swing the bots had until then
+test('the swing error, when it is on: bell-shaped, mostly small, the odd mishit, and none at all from a draw of one half', () => {
+  const W = OLD_SWING;
+  assert.deepEqual(swingError(() => 0.5, W), { a: 0, p: 0, s: 0 });
+  const rng = seeded(9), xs = Array.from({ length: 4000 }, () => swingError(rng, W));
+  const inside = f => xs.filter(f).length / xs.length;
+  assert.ok(xs.every(e => Math.abs(e.a) <= W.aim * MISHIT && Math.abs(e.p) <= W.pull * MISHIT && Math.abs(e.s) <= W.spin * MISHIT));
+  assert.ok(inside(e => Math.abs(e.a) <= W.aim / 2) > 0.6, 'most swings within half the spread');
+  const far = inside(e => Math.abs(e.a) > W.aim);   // only a mishit reaches past the spread
+  assert.ok(far > 0.01 && far < W.odds, `past the spread ${far}`);
+});
+// With no error on the swing a bot makes every wicket, stake and hit it sets out to make (the ones a perfect swing makes),
+// from any distance: its move is the same whatever the random draws. With the swing it had until 2026-12-31 this share
+// read 0.81 to 0.90 (four games a court, eight draws a shot, held in a band); bring that test back with the error.
+test('bots make every wicket, stake and hit they set out to make, on both courts', () => {
   const copy = (w, court) => { const c = makeWorld(court); for (const b of w.balls) c.add(b.id, b.x, b.z, b.r, b.m); return c; };
   let made = 0, tries = 0;
-  // four games on each court: one game alone reads anywhere from 0.87 to 0.99, so a change to which shots the bot plans
-  // could tip one game out of the band on its own (twelve games a court read 0.938 to 0.945 from three sets of seeds)
-  for (const nth of [0, 1, 2, 3]) for (const court of ['yard', 'turf']) {
-    const s = newMatch({ count: 6, mode: 'teams' }), w = makeWorld(court), rng = seeded(101 + nth * 977);
-    for (let n = 0; n < 70 && s.phase !== 'over'; n++) {
+  // one game for each size of Teams on each court: with no error on the swing, the draws no longer make two games differ
+  for (const count of [4, 6, 8]) for (const court of ['yard', 'turf']) {
+    const s = newMatch({ count, mode: 'teams' }), w = makeWorld(court), rng = seeded(101 + count);
+    for (let n = 0; n < 90 && s.phase !== 'over'; n++) {
       const c = structuredClone(s), cw = copy(w, court), m0 = botMove(c, cw, court, () => 0.5);
+      const m = botMove(structuredClone(s), copy(w, court), court, seeded(n * 7919 + count));
+      assert.deepEqual(m, m0, 'the same move whatever the draws');
       if (!m0.k) {
         const P = playMove(structuredClone(c), copy(cw, court), m0).result, kind = P.hit !== null ? 'hit' : P.wickets ? 'wicket' : P.stake ? 'stake' : null;
-        if (kind) for (let k = 1; k <= 8; k++) {
-          const e = swingError(seeded(k * 7919 + n)), m = { ...m0, a: m0.a + e.a, p: Math.min(1, Math.max(0.04, m0.p + e.p)), ...(e.s ? { s: Math.max(-1, Math.min(1, e.s)) } : {}) };
+        if (kind) {
           const E = playMove(structuredClone(c), copy(cw, court), m).result;
           made += (kind === 'hit' ? E.hit === P.hit : kind === 'wicket' ? E.wickets >= P.wickets : E.stake === P.stake) ? 1 : 0;
           tries += 1;
@@ -53,9 +60,8 @@ test('bots make about 95 in 100 of the wickets, stakes and hits they set out to 
       playMove(s, w, botMove(s, w, court, rng));
     }
   }
-  const share = made / tries;
-  assert.ok(tries > 400, `${tries} tries`);
-  assert.ok(share > 0.91 && share < 0.97, `bots made ${made} of ${tries}: ${share.toFixed(3)}`);
+  assert.ok(tries > 250, `${tries} tries`);
+  assert.equal(made, tries, `bots made ${made} of ${tries}`);
 });
 for (const court of ['yard', 'turf']) {
   test(`a bot alone runs the whole course on ${court}`, () => {

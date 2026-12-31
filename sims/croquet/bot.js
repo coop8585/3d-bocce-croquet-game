@@ -1,7 +1,7 @@
 // The croquet bot: what a ball with no person on it does on its shot. Pure: no drawing and no DOM.
 //
 // It lists a few shots worth trying, plays each one on a copy of the match (the same physics as the real thing, with a
-// perfect swing), keeps the one that comes out best, and then swings it with error, as a person would (swingError).
+// perfect swing), keeps the one that comes out best, and swings it (swingError: no error on the swing since 2026-12-31).
 //
 // What it weighs, in the spirit of six-wicket tactics played under Coop's house rules:
 //   its own wickets and stakes first; where its ball stops for the next one;
@@ -33,16 +33,20 @@ import { enter, launch, placeAgainst, placeMalletHead, playMove } from './shots.
 // The error on a bot's swing (swingError). AIM_ERR: degrees, POWER_ERR: share of a full pull, SPIN_ERR: side spin. Each
 // is the spread of a bell-shaped error (the mean of three uniform draws, so most swings are close and few are far), and one
 // swing in MISHIT_ODDS is a mishit with MISHIT times the spread.
-// A third as wide since 2026-12-31 (Coop: take the error out of the bots or make them better; 3.48 deg, 0.138 and 0.15
-// before). In 48 all-bot games (24 Teams, 16 Race of 2 or 3, 8 doubles, both lawns, the same draws) bots now make 95 in
-// 100 of the wickets, stakes and hits they set out to make, against 82: a wicket or stake from under 4 ft 97 against 86,
-// a ball 8 to 14 ft off 90 against 61. A ball gets round in about 9 turns, against 15. With no error at all it would be
-// 100 in 100 from any distance and about 7 turns. test/croquet-bot.test.js holds the share between 0.91 and 0.97.
-// Before that the swing had been made wider on purpose: on 2026-12-13, so bots made 10 percent fewer than with the flat
-// +/-1.2 deg, +/-0.06 swing they first had, and by a fifth more on 2026-12-19 when their shots got easier.
-export const AIM_ERR = 1.16, POWER_ERR = 0.046, SPIN_ERR = 0.05, MISHIT_ODDS = 0.08, MISHIT = 2.5;
+// OFF since 2026-12-31 (Coop: "take the error out altogether until we get the gameplay right"): all four are 0, so a
+// bot swings exactly the shot it picked and makes every wicket, stake and hit it sets out to make, from any distance.
+// The swing until then is kept as OLD_SWING (aim and pull widened twice in December 2026 to make bots miss more): in 48
+// all-bot games (24 Teams, 16 Race of 2 or 3, 8 doubles, both lawns) it made 81 in 100 of what it set out to make. A
+// wicket or stake from under 4 ft 87, from 4 to 8 ft 71; a ball under 4 ft away 93, 8 to 14 ft away 64.
+// When the error comes back it is not to be a flat share of misses (Coop, the same day): next to certain close up, less
+// sure the further off the wicket or ball is, and the bot is to weigh a risky shot at its wicket against a lay-up (a
+// miss that runs past the wicket leaves it two shots from running it, a lay-up one).
+export const AIM_ERR = 0, POWER_ERR = 0, SPIN_ERR = 0, MISHIT_ODDS = 0, MISHIT = 2.5;
+/** The swing bots had until 2026-12-31, for the day the error comes back and for the test of its shape. */
+export const OLD_SWING = { aim: 3.48, pull: 0.138, spin: 0.15, odds: 0.08 };
 // What the bot believes its aim is good for when it decides whether to shoot at a wicket and how sure it is of a ball
-// (the flat +/-1.2 deg swing it first had, so it takes on the shots it always has; its real swing is now a little better).
+// (the flat +/-1.2 deg swing it first had). It still picks its shots as a player who can miss would: it lays up rather
+// than shoot at a wicket from far off or from the side, and counts a far ball as less than sure.
 const PLAN_AIM_ERR = 1.2;
 
 const APPROACH = 0.9;            // a ball lines up for a wicket this far in front of it, m
@@ -311,16 +315,18 @@ function decide(s, world, court, quick = false) {
   return pick;
 }
 
-/** One error on a swing, bell-shaped (the mean of three draws) with the odd mishit. @param {() => number} rng */
-function jitter(rng, spread, big) { const u = (rng() + rng() + rng()) / 1.5 - 1; return u * spread * big; }
+/** One error on a swing, bell-shaped (the mean of three draws) with the odd mishit; none at all for a spread of 0. @param {() => number} rng */
+function jitter(rng, spread, big) { const u = (rng() + rng() + rng()) / 1.5 - 1; return spread ? u * spread * big : 0; }
 /**
  * How far a bot's swing strays from the shot it meant: aim (degrees), pull (share of a full pull) and side spin. One
- * mishit roll for the swing, then the three errors. Exported for the accuracy test.
- * @param {() => number} rng @returns {{a:number, p:number, s:number}}
+ * mishit roll for the swing, then the three errors. With the swing in use (all 0 since 2026-12-31) it strays by nothing.
+ * swing: the spreads and the mishit odds, for the test of the error's shape. Exported for the tests.
+ * @param {() => number} rng @param {{aim:number, pull:number, spin:number, odds:number}} [swing]
+ * @returns {{a:number, p:number, s:number}}
  */
-export function swingError(rng) {
-  const big = rng() < MISHIT_ODDS ? MISHIT : 1;
-  return { a: jitter(rng, AIM_ERR, big), p: jitter(rng, POWER_ERR, big), s: jitter(rng, SPIN_ERR, big) };
+export function swingError(rng, swing = { aim: AIM_ERR, pull: POWER_ERR, spin: SPIN_ERR, odds: MISHIT_ODDS }) {
+  const big = rng() < swing.odds ? MISHIT : 1;
+  return { a: jitter(rng, swing.aim, big), p: jitter(rng, swing.pull, big), s: jitter(rng, swing.spin, big) };
 }
 
 /**
