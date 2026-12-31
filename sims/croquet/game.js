@@ -631,9 +631,9 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     for (const id of r.begun) bits.push(`${shown(id)} stopped in the wicket: not through until it rests clear`);
     if (r.early !== null) bits.push(`Hit ${shown(r.early)} before wicket 1: no extra shot`);
     if (r.spent !== null) bits.push(`Hit ${shown(r.spent)} again: already hit this turn, no extra shot`);
-    if (r.stake === 'turn') bits.push(`Hit the far stake${teamGame ? ` ${ordinal(P(me).rank + 1)}` : ''}${more ? ': one more shot' : ''}`);
+    if (r.stake === 'turn') bits.push(`Hit the far stake${teamGame ? ` ${ordinal(P(me).rank + 1)}` : ''}${more ? `: one more shot${r.atStake.includes(me) ? ', from beside it' : ''}` : ''}`);
     if (r.hit !== null) bits.push(s.phase === 'choose' ? `Hit ${shown(r.hit)}: send them, set up, or play it here` : `Hit ${shown(r.hit)}: one more shot`);
-    for (const id of r.others) if (!r.out.includes(id)) bits.push(`${shown(id)} was knocked on to the next target`);
+    for (const id of r.others) if (!r.out.includes(id)) bits.push(r.atStake.includes(id) ? `${shown(id)} was knocked into the far stake and is set beside it` : `${shown(id)} was knocked on to the next target`);
     for (const pair of rules.teams(s)) if (!pairsBefore.includes(String(pair))) bits.push(`${colour(pair[0])} and ${colour(pair[1])} are partners`);
     for (const id of r.out) bits.push(s.doubles ? (s.phase === 'over' ? `${shown(id)} hits the home stake` : `${shown(id)} is home and leaves the lawn`)
       : id === me ? (teamGame ? `${name} hit the home stake and is out` : `${name} hits the home stake`)
@@ -809,6 +809,7 @@ export function createCroquet({ stage, hud, players, onExit, net = null, court: 
     ['Curl', 'Pull straight down the line for a straight shot. Lean the pull off to one side and the ball curls the other way, like a slingshot: pull back to the right and it bends left. A small wobble does nothing; the further off the line, the bigger the curl. Long grass takes the curl off fast; the beach club turf lets it bend late. Sends never curl.'],
     ['Compass and map', 'The yellow dot on the compass is your next wicket; the white needle is your aim. The map numbers the wickets in the order you still have to run them.'],
     ['Wickets', 'Run your next wicket the way the arrow points for one more shot. It counts once your ball stops clear through; stop in the jaws and the next shot that leaves it clear finishes it. Two wickets in one shot, or a wicket and the far stake, still give one shot. The far stake on its own gives one.', ['wicket-clear', 'wicket-jaws']],
+    ['The far stake', 'Hit the far stake and your ball is set down just to its left as you face home, a mallet head away, so your shot back starts clear of the stake. The same goes for a ball someone else knocks into it.'],
     ['Before wicket 1', 'Until your ball has run wicket 1 it is not in the game: hitting another ball earns you nothing.'],
     ['Hitting a ball', 'Hit another ball and you pick one of four. Send it away with your foot on your own ball, which stays put. Send it with no foot, and both balls roll. Either send is your shot. Or set your ball a mallet head from it, or play from where you stopped, and take one shot.', ['foot-on', 'no-foot', 'mallet-head', 'play-here']],
     ['Once per turn', 'Each other ball earns you that once in a turn, so you can hit one ball and then another. Hitting a ball you have already hit that turn earns nothing, and running a wicket does not give you another go at it.'],

@@ -7,6 +7,10 @@
 //   (USCA 4.1); a ball that stops in the jaws has begun it and finishes it when it next comes to rest clear through.
 //   Hitting the far stake in order: one more shot. Bonus shots are not cumulative (USCA 6.1c): two wickets in one shot,
 //   or a wicket and the far stake, still give one.
+//   A ball that hits the far stake is set down beside it, a mallet head to its left as the player faces home (Coop,
+//   2026-12-31; shots.js STAKE_SPOT), whoever knocked it there, so the shot home starts clear of the stake. Only a ball
+//   the same shot has already carried on into or through its first wicket home stays where it stopped. A ball set down
+//   there has not left the lawn.
 //   A ball that goes off the lawn ends the turn (USCA 8.1), unless the striker's ball had hit another ball first, or the
 //   shot was a send. It still comes back a mallet head inside (shots.js bringIn).
 //   A ball that has not yet run wicket 1 may hit another ball but earns nothing for it (USCA 5.3).
@@ -112,11 +116,12 @@ export function standings(s) {
  * others are balls knocked on to their next target; ranked reached the far stake and out went out, in the order it happened;
  * begun stopped in the jaws of their wicket; early is a ball hit before the striker had run wicket 1, and spent one hit
  * again after it had earned its choice this turn (neither earns anything);
+ * atStake hit the far stake and are to be set down beside it (shots.js finish does that);
  * off went off the lawn, and offEnds says that ended the turn.
  */
 export function resolveStroke(s, events, lie = null) {
   if (s.phase !== 'stroke') throw new Error('not waiting for a shot');
-  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0, begun: [], early: null, spent: null, off: [], offEnds: false };
+  const me = s.turn, out = { wickets: 0, stake: null, hit: null, others: [], ranked: [], out: [], turnOver: false, earned: 0, begun: [], early: null, spent: null, atStake: [], off: [], offEnds: false };
   // In a send the two balls start in contact, so touching that ball again is not a new hit.
   const sent = s.send ? s.send.ball : null, sending = !!s.send, at = lie ? lie.at : null;
   s.strokesPlayed += 1; s.turnStrokes = (s.turnStrokes ?? 0) + 1; s.send = null;
@@ -157,11 +162,13 @@ export function resolveStroke(s, events, lie = null) {
     if (d < 0) q.begun = false;
     else if (d >= CLEAR && !(q.id === me && out.hit !== null)) score(q, t, 'gate');
   }
+  // a ball that hit the far stake is set down beside it, unless this shot took it on into or through its first wicket home
+  out.atStake = out.ranked.filter(id => s.players[id].next === FAR + 1 && !s.players[id].begun);
   if (s.winner !== null) { s.phase = 'over'; out.turnOver = true; return out; }
   if (s.players[me].finished) { endTurn(s); out.turnOver = true; return out; }   // out of the game: the turn goes with it
   out.earned = out.hit !== null || out.wickets + (out.stake === 'turn' ? 1 : 0) > 0 ? 1 : 0;   // never more than one (USCA 6.1c)
   // a ball off the lawn ends the turn, wickets and all, unless the striker had hit a ball first or this was a send (USCA 8.1)
-  out.off = lie ? lie.off.filter(id => s.players[id] && !s.players[id].finished) : [];
+  out.off = lie ? lie.off.filter(id => s.players[id] && !s.players[id].finished && !out.atStake.includes(id)) : [];   // (a ball set down by the stake is on the lawn)
   out.offEnds = out.off.length > 0 && out.hit === null && !sending;
   if (out.offEnds) out.earned = 0;
   s.strokes = out.offEnds ? 0 : s.strokes - 1;
